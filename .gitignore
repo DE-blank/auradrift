@@ -1,0 +1,15 @@
+# Swift Package Manager & Xcode
+.DS_Store
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+
+# Build artifacts & local previews
+*.png
+*.mp4
+*.mov
+!Tests/**/Fixtures/*.png
+.env
