@@ -7,6 +7,9 @@
 xcuserdata/
 DerivedData/
 
+# Local test videos & assets (not committed)
+vids/
+
 # Build artifacts & local previews
 *.png
 *.mp4

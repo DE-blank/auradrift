@@ -19,7 +19,7 @@ flowchart LR
 
 | ID | Arbeitspaket | Inhalt & Ergebnisse |
 | :--- | :--- | :--- |
-| **WP-0.1** | SwiftPM Setup | `Package.swift` mit strikter Modul-Trennung (`DisplayTopology`, `ASCIICore`, `SceneSynthesis`, `MetalRenderer`, `PowerGuard`, `WallpaperPreviewCLI`, `WallpaperApp`) + `.gitignore`. |
+| **WP-0.1** | SwiftPM Setup | `Package.swift` mit strikter Modul-Trennung (`DisplayTopology`, `ClipImport`, `ASCIICore`, `SceneSynthesis`, `MetalRenderer`, `PowerGuard`, `WallpaperPreviewCLI`, `WallpaperApp`) + `.gitignore`. |
 | **WP-0.2** | Core Grid-Typen | Kompakte, GPU-freundliche Structs: `ASCIICell` (Glyph-Index, Foreground/Background-RGB, Effekt-Gewicht), `ASCIIBuffer2D`, `AspectCategory` (`macBook`, `landscape16x9`, `portrait9x16`, `ultrawide`). |
 | **WP-0.3** | Test-Fixtures | Synthetische Testbilder (Kontur-/Farbverlauf-Muster) und Mock-Display-Profile für Unit-Tests. |
 
@@ -45,13 +45,14 @@ flowchart LR
 
 | ID | Arbeitspaket | Inhalt & Ergebnisse |
 | :--- | :--- | :--- |
-| **WP-2.1** | Anime-ASCII-Konverter | Luminanz-Sampling + Sobel-Kantenerkennung für scharfe Kontur-Glyphen (`/`, `\`, `|`, `_`) kombiniert mit farbigen Flächen-Glyphen. |
-| **WP-2.2** | Focal-Framing (4 Formate) | Seitenverhältnistreue Platzierung des Hauptmotivs auf dem Main-Monitor mit sanfter Übergangsmaske für Ultrawide-Seitenränder und 9:16-Kopf-/Fußbereiche. |
-| **WP-2.3** | Directional Image Quilting | Patch-basierte Textur-Synthese (Efros-Freeman auf `6×6` ASCII-Zellen), die ausgehend von der jeweiligen Motivkante nahtlos in Nachbar-Monitore (oben, unten, links, rechts) hineinwächst + dezente Abdunklung auf Arbeitsmonitoren. |
-| **WP-2.4** | Effekt-Masken-Extraktion | Automatische Markierung ruhiger Hintergrund-/Himmels-/Lichtzonen im `ASCIICell`-Buffer, damit Live-Partikel später nicht das Gesicht/Hauptmotiv überlagern. |
-| **WP-2.5** | Headless Preview-CLI | Kommandozeilen-Tool `swift run wallpaper-preview --image anime.png --preset triple-mixed --out preview.png` zur schnellen visuellen Kontrolle ohne Desktop-Eingriff. |
+| **WP-2.1** | `ffmpeg`-Clip-Import & Cache | Einmaliger Import beliebiger Videos (`.webm` AV1/VP9, `.mp4`, `.mov`, `.mkv`) & Bilder über `ffmpeg` in einen persistenten, kompakten Arbeits-Cache (`~640×360` @ 15–20 FPS) statt Live-4K-Decoding. |
+| **WP-2.2** | `ClipAnalyzer` (`AmbientProfile`) | Rein mathematische Analyse beim Import (ohne KI): extrahiert Base-/Glow-Farben, 4-Kanten-Profile, Bewegungsrichtung (Optical Flow) sowie Partikel- vs. Nebel-Charakteristik als wiederverwendbares `AmbientProfile.json`. |
+| **WP-2.3** | Anime-ASCII-Konverter & variable Dichte | Luminanz-Sampling + Sobel-Kantenerkennung (`/`, `\`, `|`, `_`) mit frei skalierbarer Symbol-Auflösung (Zellen pro Bildschirm) für alle 4 Formate. |
+| **WP-2.4** | Focal-Framing & Erweiterung | Seitenverhältnistreue Platzierung auf dem Main-Monitor + nahtloser Übergang in die richtungsabhängige Erweiterung für Ultrawide, 9:16 und Nachbar-Monitore. |
+| **WP-2.5** | Headless Preview-CLI | Kommandozeilen-Tool `swift run wallpaper-preview --clip vids/zoro.webm --preset triple-mixed --cols 180 --out preview.png` zur schnellen visuellen Kontrolle ohne Desktop-Eingriff. |
+| **WP-2.6** | Algorithmen-Vergleich (Bild & Video, ohne KI) | Systematischer Vergleich rein mathematischer Erweiterungsverfahren über alle 4 Formate & Nachbar-Monitore hinweg – sowohl für **Standbilder** als auch für **Video-Loops** (zeitliche Kohärenz / kein Flackern):<br>1. **Directional Image Quilting** (Efros-Freeman, inkl. fixierter Patch-Map für flackerfreie Videos)<br>2. **Wave Function Collapse (WFC)** (Overlapping Tile-Modell auf quantisiertem ASCII-Grid)<br>3. **Edge-Guided Procedural Synthesis** (1D-Kantenprofil + richtungsabhängiges fBm/Noise)<br>4. **Damped Mirror-Warp + Noise-Breakup** (gedämpfte, aufgebrochene Spiegelung – bes. für Wasser/Boden & Videos)<br>5. **Reverse Seam Carving** (inhaltsbewusstes Strecken energiearmer Zonen für 16:9 ↔ 21:9/16:10)<br>Ausgabe als Vergleichs-Sheet (`--compare-all`) inkl. Laufzeit-, Nahtfehler- und Flacker-Bewertung zur Festlegung der Standard-Strategie für M3. |
 
-* **Definition of Done (M2):** `wallpaper-preview` generiert für alle 4 Formate sowie für ein 3-Monitor-Layout (inkl. Monitor unterhalb & Hochkant-Monitor seitlich) nahtlose Previews in **< 150 ms**.
+* **Definition of Done (M2):** `wallpaper-preview` generiert für alle 4 Formate sowie für ein 3-Monitor-Layout (inkl. Monitor unterhalb & Hochkant-Monitor seitlich) nahtlose Previews in **< 150 ms**, und ein dokumentierter Algorithmen-Vergleich (`WP-2.6`) bestimmt die beste rein algorithmische Strategie getrennt für Standbilder und Video-Loops.
 
 ---
 
@@ -61,9 +62,9 @@ flowchart LR
 | ID | Arbeitspaket | Inhalt & Ergebnisse |
 | :--- | :--- | :--- |
 | **WP-3.1** | Desktop-Window-Manager | Verwaltung je eines rahmenlosen Desktop-`NSWindow` pro `NSScreen` (hinter Desktop-Icons, über alle Spaces stationär, sauberes Auf-/Abbauen bei Monitor-Hotplug). |
-| **WP-3.2** | Glyph-Atlas & Metal-Shader | Vorberechneter CoreText-Monospace-Texturatlas + Metal-Fragment-Shader, der das `ASCIICell`-Grid Retina-scharf in einem einzigen Draw-Call pro Display zeichnet. |
-| **WP-3.3** | Prozedurale GPU-Effekte | Im Shader berechnete dezente Live-Layer (wahlweise ASCII-Regen, treibende Kirschblüten/Partikel, sanftes Zeichen-Schimmern) gesteuert über die Effekt-Maske aus `WP-2.4`. |
-| **WP-3.4** | Optionaler Video-Loop-Support | Zero-Copy-Frame-Import (`AVFoundation` + `CVMetalTextureCache`), falls statt eines Standbilds ein kurzer Anime-Video-Loop als Quelle genutzt wird. |
+| **WP-3.2** | Glyph-Atlas & Live-ASCII-Shader | Vorberechneter CoreText-Monospace-Texturatlas + Metal-Fragment-Shader, der die kompakten Cache-Frames in **beliebiger live einstellbarer ASCII-Auflösung** Retina-scharf rendert. |
+| **WP-3.3** | Generischer Ambient-Shader (Nebenmonitore) | 100 % GPU-basierte, ruhige Bewegung auf Nebenmonitoren & Format-Rändern: Curl-Noise-Flow-Field + sanfte Drift-Partikel, vollständig gesteuert durch das automatisch extrahierte `AmbientProfile` aus `WP-2.2`. |
+| **WP-3.4** | Nahtlose Loop-Wiedergabe | Ruckelfreier, akkuschonender Playback-Controller für die persistent gecachten Clip-Loops (inkl. optionalem Crossfade am Loop-Punkt für nicht-perfekte Clips). |
 
 * **Definition of Done (M3):** Live-Wallpaper läuft ruckelfrei über 1–3 Monitore, übersteht An-/Abstecken von Bildschirmen ohne Flackern oder Fenster-Leaks.
 
@@ -88,7 +89,7 @@ flowchart LR
 | ID | Arbeitspaket | Inhalt & Ergebnisse |
 | :--- | :--- | :--- |
 | **WP-5.1** | Menu-Bar-UI & Topologie-Minimap | Kleines Popover in der Menüleiste: zeigt erkannte Monitore schematisch an, erlaubt Drag & Drop für ein neues Anime-Bild/Video und optionales Anklicken eines Monitors als „Main für dieses Setup“. |
-| **WP-5.2** | Stil- & Performance-Regler | Auswahl von Zeichengröße, Outline-Stärke, Animations-Preset (`Ruhig`, `Regen`, `Partikel`, `Statisch`) sowie Akku-Modus. |
+| **WP-5.2** | Stil-, Dichte- & Performance-Regler | **Live-Slider für ASCII-Auflösung (Symbole pro Bildschirm)**, Outline-Stärke, Ambient-Intensität auf Nebenmonitoren sowie Akku-Modus. |
 | **WP-5.3** | Eingebautes Preset & Autostart | Mitgeliefertes Default-Motiv zum sofortigen Start + Persistenz der Einstellungen + optionaler *Launch at Login* (`SMAppService`). |
 
 * **Definition of Done (M5):** Eigenständig startbares `.app`-Bundle, alle Einstellungen bleiben über Neustarts und Monitor-Wechsel hinweg erhalten.
