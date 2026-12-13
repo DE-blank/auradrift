@@ -3,17 +3,23 @@ import Foundation
 
 import ClipAnalysis
 import DisplayTopology
+import PowerGuard
 
 /// Maps a `DisplayTopology` onto a set of `ScreenRenderer`s (one per display),
 /// tearing down and rebuilding renderers as the arrangement changes.
 @MainActor
 public final class MultiDisplayRenderer {
     private let context: MetalContext
-    private let videoFeed: VideoTextureFeed?
+    private var videoFeed: VideoTextureFeed?
 
     private var renderers: [DisplayID: ScreenRenderer] = [:]
     private var topology: DisplayTopology?
     private var mainReferenceWidth: CGFloat?
+    private var powerGuard: PowerGuard
+
+    public var currentTopology: DisplayTopology? {
+        topology
+    }
 
     public var targetCols: Int {
         didSet { applyTunables() }
@@ -27,12 +33,31 @@ public final class MultiDisplayRenderer {
         didSet { applyTunables() }
     }
 
-    public var targetFPS: Int {
+    public var ambientIntensity: Float = 1.0 {
         didSet { applyTunables() }
+    }
+
+    public var targetFPS: Int {
+        didSet {
+            let clamped = max(1, targetFPS)
+            let prevState = powerGuard.state
+            let prevOccluded = powerGuard.occludedDisplayIDs
+            powerGuard = PowerGuard(
+                config: PowerGuardConfig(acFPS: clamped, batteryFPS: min(12, clamped)),
+                state: prevState,
+                occludedDisplayIDs: prevOccluded
+            )
+            applyTunables()
+            applyPowerDecisions()
+        }
     }
 
     public var isManuallyPaused: Bool = false {
         didSet { applyTunables() }
+    }
+
+    public var powerState: PowerState {
+        powerGuard.state
     }
 
     public init(
@@ -43,8 +68,12 @@ public final class MultiDisplayRenderer {
     ) throws {
         self.context = try MetalContext.createDefault()
         self.targetCols = targetCols
+        let clampedFPS = max(1, targetFPS)
         self.targetFPS = max(12, targetFPS)
         self.edgeThreshold = edgeThreshold
+        self.powerGuard = PowerGuard(
+            config: PowerGuardConfig(acFPS: clampedFPS, batteryFPS: min(12, clampedFPS))
+        )
 
         if let clipURL {
             self.videoFeed = try VideoTextureFeed(url: clipURL, device: context.device)
@@ -87,6 +116,9 @@ public final class MultiDisplayRenderer {
             if renderer.contrastBoost != contrastBoost {
                 renderer.contrastBoost = contrastBoost
             }
+            if renderer.ambientIntensity != ambientIntensity {
+                renderer.ambientIntensity = ambientIntensity
+            }
             if renderer.targetFPS != fps {
                 renderer.targetFPS = fps
             }
@@ -96,11 +128,49 @@ public final class MultiDisplayRenderer {
         }
     }
 
+    public func updatePowerState(_ state: PowerState) {
+        powerGuard.updateState(state)
+        applyPowerDecisions()
+    }
+
+    public func powerDecision(for displayID: DisplayID) -> PowerGuardDecision {
+        powerGuard.decision(forDisplay: displayID.rawValue)
+    }
+
+    public func updateAmbientProfile(_ profile: AmbientProfile?) {
+        for renderer in renderers.values {
+            renderer.ambientProfile = profile
+        }
+    }
+
+    public func loadClip(url: URL?) throws {
+        videoFeed?.pause()
+        let nextFeed: VideoTextureFeed?
+        if let url {
+            nextFeed = try VideoTextureFeed(url: url, device: context.device)
+        } else {
+            nextFeed = nil
+        }
+        self.videoFeed = nextFeed
+
+        for renderer in renderers.values where renderer.role == .main {
+            renderer.updateVideoFeed(nextFeed)
+        }
+    }
+
+    private func applyPowerDecisions() {
+        for (id, renderer) in renderers {
+            renderer.powerDecision = powerGuard.decision(forDisplay: id.rawValue)
+        }
+    }
+
     public func updateTopology(_ newTopology: DisplayTopology, screens: [DisplayID: NSScreen], profile: AmbientProfile?) {
         self.topology = newTopology
         self.mainReferenceWidth = screens[newTopology.mainDisplayID]?.frame.width
 
         let validIDs = Set(newTopology.displays.map(\.id))
+        let activeRawIDs = Set(validIDs.map(\.rawValue))
+        powerGuard.setOccludedDisplayIDs(powerGuard.occludedDisplayIDs.intersection(activeRawIDs))
 
         // Phase 1: tear down every renderer that must go away — vanished, without a
         // backing `NSScreen`, or whose role changed (e.g. main-override moved). All
@@ -152,18 +222,26 @@ public final class MultiDisplayRenderer {
                 videoFeed: role == .main ? videoFeed : nil,
                 targetCols: cols,
                 targetFPS: max(12, targetFPS),
-                edgeThreshold: edgeThreshold
+                edgeThreshold: edgeThreshold,
+                onOcclusionChange: { [weak self] occluded in
+                    guard let self else { return }
+                    self.powerGuard.setOccluded(occluded, forDisplay: node.id.rawValue)
+                    self.renderers[node.id]?.powerDecision = self.powerGuard.decision(forDisplay: node.id.rawValue)
+                }
             )
             renderer.ambientProfile = profile
+            renderer.ambientIntensity = ambientIntensity
             if role == .ambient {
                 renderer.inheritedDirection = node.relativePosition?.direction
             }
             renderer.isManuallyPaused = isManuallyPaused
+            renderer.powerDecision = powerGuard.decision(forDisplay: node.id.rawValue)
             renderers[node.id] = renderer
             renderer.start()
         }
 
         applyTunables()
+        applyPowerDecisions()
     }
 
     public func start() {

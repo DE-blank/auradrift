@@ -42,3 +42,47 @@ public final class InMemoryMainOverrideStore: MainOverrideStore, @unchecked Send
         Set(fingerprints.map(\.stableKey))
     }
 }
+
+/// Persistent `MainOverrideStore` backed by `UserDefaults`, keyed by the sorted
+/// canonical `stableKey` list of a physical monitor setup.
+public final class UserDefaultsMainOverrideStore: MainOverrideStore, @unchecked Sendable {
+    private let defaults: UserDefaults
+    private let storageKey: String
+    private let lock = NSLock()
+
+    public init(
+        defaults: UserDefaults = .standard,
+        storageKey: String = "brunoswallpaper.mainDisplayOverrides"
+    ) {
+        self.defaults = defaults
+        self.storageKey = storageKey
+    }
+
+    public func override(for fingerprints: Set<DisplayFingerprint>) -> DisplayID? {
+        let key = setupKey(for: fingerprints)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let map = defaults.dictionary(forKey: storageKey) as? [String: Int],
+              let rawID = map[key] else {
+            return nil
+        }
+        return DisplayID(rawID)
+    }
+
+    public func setOverride(_ id: DisplayID?, for fingerprints: Set<DisplayFingerprint>) {
+        let key = setupKey(for: fingerprints)
+        lock.lock()
+        defer { lock.unlock() }
+        var map = (defaults.dictionary(forKey: storageKey) as? [String: Int]) ?? [:]
+        if let id {
+            map[key] = id.rawValue
+        } else {
+            map.removeValue(forKey: key)
+        }
+        defaults.set(map, forKey: storageKey)
+    }
+
+    private func setupKey(for fingerprints: Set<DisplayFingerprint>) -> String {
+        fingerprints.map(\.stableKey).sorted().joined(separator: ";;")
+    }
+}

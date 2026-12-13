@@ -17,7 +17,8 @@ struct ASCIIUniforms {
     float4 ambientAccentColor;
     float ambientParticleRatio;
     uint32_t hasAmbient;
-    float2 _padding;
+    float ambientIntensity;
+    float _padding;
 };
 
 struct VertexOut {
@@ -112,12 +113,20 @@ static inline void computeAmbientCell(
     float lifecycle = pow(0.5 + 0.5 * sin(u.time * 1.5 + cellSeed * 62.8318), 2.2);
     float ember = isEmber * lifecycle * (0.45 + 0.55 * mist) * emberMask;
 
-    float totalEnergy = clamp(mistIntensity * 0.78 + ember * 0.95, 0.0, 1.0);
+    float intensityScale = clamp(u.ambientIntensity, 0.0, 2.0);
+    if (intensityScale <= 0.001) {
+        outColor = float3(0.0);
+        outEnergy = 0.0;
+        outGlyphIndex = 0;
+        return;
+    }
+
+    float totalEnergy = clamp((mistIntensity * 0.78 + ember * 0.95) * intensityScale, 0.0, 1.0);
     float softEnvelope = pow(totalEnergy, 1.65);
 
     float3 mistColor = mix(u.ambientBaseColor.rgb * 1.1, u.ambientAccentColor.rgb, clamp(0.28 + mist * 0.55 + wisp * 0.35, 0.0, 1.0));
     float3 emberTint = mix(u.ambientAccentColor.rgb, float3(1.0), 0.25);
-    float3 color = clamp(mistColor * (0.15 + 0.95 * softEnvelope) + emberTint * (ember * 0.95), 0.0, 1.0);
+    float3 color = clamp(mistColor * (0.15 + 0.95 * softEnvelope) + emberTint * (ember * 0.95 * intensityScale), 0.0, 1.0);
     outColor = color * smoothstep(0.01, 0.16, totalEnergy);
     outEnergy = totalEnergy;
 

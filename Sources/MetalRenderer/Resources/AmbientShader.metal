@@ -2,9 +2,9 @@
 using namespace metal;
 
 // Byte-for-byte compatible with `AmbientUniforms` in AmbientUniforms.swift.
-// Metal aligns float4 to 16 B, float2 to 8 B, float/uint to 4 B. The trailing
-// `_pad` float4 occupies offsets 96–112, so the struct size lands exactly on its
-// 16 B alignment: size == stride == 112.
+// Metal aligns float4 to 16 B, float2 to 8 B, float/uint to 4 B.
+// `ambientIntensity` + `_pad0` + `_pad1` occupy offsets 96–112, so the struct
+// size lands exactly on its 16 B alignment: size == stride == 112.
 struct AmbientUniforms {
     float2 gridSize;
     float4 baseColor;
@@ -17,7 +17,9 @@ struct AmbientUniforms {
     uint32_t glyphCount;
     uint32_t densityCount;
     uint32_t edgeDirection;
-    float4 _pad;
+    float ambientIntensity;
+    float _pad0;
+    float2 _pad1;
 };
 
 struct VertexOut {
@@ -117,13 +119,18 @@ fragment float4 fragment_ambient(
     }
     float edgeAmount = edgeWeight * u.edgeLuminance * 0.18;
 
-    float totalEnergy = clamp(mistIntensity * 0.78 + ember * 0.95 + edgeAmount * 0.25, 0.0, 1.0);
+    float intensityScale = clamp(u.ambientIntensity, 0.0, 2.0);
+    if (intensityScale <= 0.001) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+
+    float totalEnergy = clamp((mistIntensity * 0.78 + ember * 0.95 + edgeAmount * 0.25) * intensityScale, 0.0, 1.0);
     float softEnvelope = pow(totalEnergy, 1.65);
 
     float3 mistColor = mix(u.baseColor.rgb * 1.1, u.accentColor.rgb, clamp(0.28 + mist * 0.55 + wisp * 0.35, 0.0, 1.0));
     float3 emberTint = mix(u.accentColor.rgb, float3(1.0), 0.25);
     float3 baseField = mistColor * (0.15 + 0.95 * softEnvelope);
-    float3 color = clamp(mix(baseField, u.edgeColor.rgb * softEnvelope, edgeAmount) + emberTint * (ember * 0.95), 0.0, 1.0);
+    float3 color = clamp(mix(baseField, u.edgeColor.rgb * softEnvelope, edgeAmount) + emberTint * (ember * 0.95 * intensityScale), 0.0, 1.0);
     color *= smoothstep(0.01, 0.16, totalEnergy);
 
     uint maxIdx = u.densityCount > 0 ? (u.densityCount - 1) : 0;

@@ -24,7 +24,8 @@ public struct ASCIIUniforms {
     public var ambientAccentColor: SIMD4<Float>
     public var ambientParticleRatio: Float
     public var hasAmbient: UInt32
-    public var _padding: SIMD2<Float> = .zero
+    public var ambientIntensity: Float = 1.0
+    public var _padding: Float = 0.0
 
     public init(
         viewportSize: SIMD2<Float>,
@@ -37,7 +38,8 @@ public struct ASCIIUniforms {
         edgeThreshold: Float,
         contrastBoost: Float,
         time: Float,
-        ambientProfile: AmbientProfile? = nil
+        ambientProfile: AmbientProfile? = nil,
+        ambientIntensity: Float = 1.0
     ) {
         self.viewportSize = viewportSize
         self.gridSize = gridSize
@@ -49,6 +51,7 @@ public struct ASCIIUniforms {
         self.edgeThreshold = edgeThreshold
         self.contrastBoost = contrastBoost
         self.time = time
+        self.ambientIntensity = ambientIntensity
 
         if let profile = ambientProfile {
             let base = profile.baseColor

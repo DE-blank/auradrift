@@ -38,8 +38,21 @@ let package = Package(
             ]
         ),
         .target(
+            name: "PowerGuard",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .testTarget(
+            name: "PowerGuardTests",
+            dependencies: ["PowerGuard"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .target(
             name: "MetalRenderer",
-            dependencies: ["DisplayTopology", "ClipAnalysis"],
+            dependencies: ["DisplayTopology", "ClipAnalysis", "PowerGuard"],
             resources: [
                 .copy("Resources/ASCIIShader.metal"),
                 .copy("Resources/AmbientShader.metal")
@@ -50,14 +63,14 @@ let package = Package(
         ),
         .executableTarget(
             name: "WallpaperApp",
-            dependencies: ["MetalRenderer", "DisplayTopology", "ClipAnalysis"],
+            dependencies: ["MetalRenderer", "DisplayTopology", "ClipAnalysis", "PowerGuard"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
         ),
         .testTarget(
             name: "MetalRendererTests",
-            dependencies: ["MetalRenderer", "ClipAnalysis", "DisplayTopology"],
+            dependencies: ["MetalRenderer", "ClipAnalysis", "DisplayTopology", "PowerGuard"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

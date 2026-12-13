@@ -267,4 +267,29 @@ struct DisplayTopologyTests {
         let topology = TopologyEngine.compute(descriptors: descriptors, mainOverride: DisplayID(99))
         #expect(topology.mainDisplayID == DisplayID(2))
     }
+
+    @Test
+    func userDefaultsMainOverrideStorePersistsAcrossInstances() throws {
+        let suiteName = "brunoswallpaper.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let setupA: Set<DisplayFingerprint> = [
+            DisplayFingerprint(name: "A1", nativeSize: DisplaySize(width: 2560, height: 1440)),
+            DisplayFingerprint(name: "A2", nativeSize: DisplaySize(width: 1512, height: 982)),
+        ]
+        let setupB: Set<DisplayFingerprint> = [
+            DisplayFingerprint(name: "B1", nativeSize: DisplaySize(width: 3440, height: 1440)),
+        ]
+
+        let writer = UserDefaultsMainOverrideStore(defaults: defaults)
+        writer.setOverride(DisplayID(42), for: setupA)
+
+        let reader = UserDefaultsMainOverrideStore(defaults: defaults)
+        #expect(reader.override(for: setupA) == DisplayID(42))
+        #expect(reader.override(for: setupB) == nil)
+
+        reader.setOverride(nil, for: setupA)
+        #expect(writer.override(for: setupA) == nil)
+    }
 }

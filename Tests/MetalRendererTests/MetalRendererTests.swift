@@ -40,7 +40,8 @@ struct MetalRendererTests {
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientAccentColor) == 80)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientParticleRatio) == 96)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.hasAmbient) == 100)
-        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \._padding) == 104)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientIntensity) == 104)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \._padding) == 108)
     }
 
     @Test
@@ -75,7 +76,7 @@ struct MetalRendererTests {
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.glyphCount) == 84)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.densityCount) == 88)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.edgeDirection) == 92)
-        #expect(MemoryLayout<AmbientUniforms>.offset(of: \._pad) == 96)
+        #expect(MemoryLayout<AmbientUniforms>.offset(of: \.ambientIntensity) == 96)
     }
 
     @Test

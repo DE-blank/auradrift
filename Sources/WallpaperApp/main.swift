@@ -1,15 +1,18 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 import ClipAnalysis
 import DisplayTopology
 import MetalRenderer
+import PowerGuard
 
 struct CLIConfig {
     var clipURL: URL?
-    var cols: Int = 560
-    var fps: Int = 20
-    var edgeThreshold: Float = 0.18
+    var cols: Int?
+    var fps: Int?
+    var edgeThreshold: Float?
+    var ambientIntensity: Float?
 
     static func parse(arguments: [String]) -> CLIConfig {
         var config = CLIConfig()
@@ -38,6 +41,11 @@ struct CLIConfig {
                     config.edgeThreshold = value
                 }
                 index += 2
+            case "--ambient" where index + 1 < arguments.count:
+                if let value = Float(arguments[index + 1]), value >= 0 {
+                    config.ambientIntensity = value
+                }
+                index += 2
             default:
                 index += 1
             }
@@ -51,24 +59,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let config: CLIConfig
     private var renderer: MultiDisplayRenderer?
     private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private var viewModel: WallpaperViewModel?
     private var hotplugDebouncer: HotplugDebouncer?
-    private let overrideStore = InMemoryMainOverrideStore()
+    private var powerObserver: SystemPowerObserver?
+    private let overrideStore = UserDefaultsMainOverrideStore()
+    private var currentFingerprintSet: Set<DisplayFingerprint> = []
     private var ambientProfile: AmbientProfile?
-    private var colMenuItems: [Int: NSMenuItem] = [:]
-    private var pauseMenuItem: NSMenuItem?
+    private var settings: AppSettings = AppSettingsStore.load()
+    private var clipLoadGeneration: UInt64 = 0
 
     init(config: CLIConfig) {
         self.config = config
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let initialClipURL: URL?
+        if let cliClip = config.clipURL {
+            initialClipURL = cliClip
+        } else if let savedPath = settings.lastClipPath,
+                  FileManager.default.fileExists(atPath: savedPath) {
+            initialClipURL = URL(fileURLWithPath: savedPath)
+        } else {
+            initialClipURL = nil
+        }
+
+        let initialCols = config.cols ?? settings.targetCols
+        let initialFPS = config.fps ?? 20
+        let initialEdge = config.edgeThreshold ?? settings.edgeThreshold
+        let initialAmbient = config.ambientIntensity ?? settings.ambientIntensity
+
+        settings.pruneMissingRecentClips()
+        if let initialClipURL {
+            settings.recordRecentClip(initialClipURL.path)
+        }
+        settings.lastClipPath = initialClipURL?.path
+        settings.targetCols = initialCols
+        settings.edgeThreshold = initialEdge
+        settings.ambientIntensity = initialAmbient
+        AppSettingsStore.save(settings)
+
         do {
             let renderer = try MultiDisplayRenderer(
-                clipURL: config.clipURL,
-                targetCols: config.cols,
-                targetFPS: config.fps,
-                edgeThreshold: config.edgeThreshold
+                clipURL: initialClipURL,
+                targetCols: initialCols,
+                targetFPS: initialFPS,
+                edgeThreshold: initialEdge
             )
+            renderer.ambientIntensity = initialAmbient
             self.renderer = renderer
         } catch {
             fputs("[WallpaperApp] Failed to start renderer: \(error)\n", stderr)
@@ -76,7 +114,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        setupStatusBar()
+        let powerObserver = SystemPowerObserver { [weak self] state in
+            guard let self else { return }
+            self.renderer?.updatePowerState(state)
+            self.viewModel?.powerState = state
+            self.syncDisplayDecisions()
+        }
+        self.powerObserver = powerObserver
+        self.renderer?.updatePowerState(powerObserver.currentState)
+
+        setupViewModelAndPopover(
+            clipURL: initialClipURL,
+            recentClipURLs: settings.recentClipPaths.map { URL(fileURLWithPath: $0) },
+            cols: initialCols,
+            edgeThreshold: initialEdge,
+            ambientIntensity: initialAmbient,
+            powerState: powerObserver.currentState
+        )
 
         hotplugDebouncer = HotplugDebouncer(window: 0.25, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -93,26 +147,146 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         refreshTopology()
 
-        if let clipURL = config.clipURL {
-            Task {
-                let profile = await ClipProfileLoader.loadProfile(from: clipURL)
-                await MainActor.run {
-                    self.ambientProfile = profile
-                    self.refreshTopology()
-                }
-            }
+        if let initialClipURL {
+            loadAmbientProfile(for: initialClipURL)
         }
 
-        print("[WallpaperApp] Running on \(NSScreen.screens.count) display(s) (cols=\(config.cols), fps=\(config.fps), edge=\(config.edgeThreshold))")
-        if let clip = config.clipURL {
+        print("[WallpaperApp] Running on \(NSScreen.screens.count) display(s) (cols=\(initialCols), fps=\(initialFPS), edge=\(initialEdge), ambient=\(initialAmbient), power=\(powerObserver.currentState.source.rawValue), lowPower=\(powerObserver.currentState.isLowPowerModeEnabled))")
+        if let clip = initialClipURL {
             print("[WallpaperApp] Loaded clip: \(clip.path)")
         } else {
-            print("[WallpaperApp] No --clip supplied, rendering procedural fallback.")
+            print("[WallpaperApp] No clip loaded, rendering procedural fallback.")
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        powerObserver?.stop()
+        powerObserver = nil
         renderer?.stop()
+    }
+
+    private func setupViewModelAndPopover(
+        clipURL: URL?,
+        recentClipURLs: [URL],
+        cols: Int,
+        edgeThreshold: Float,
+        ambientIntensity: Float,
+        powerState: PowerState
+    ) {
+        let vm = WallpaperViewModel(
+            clipURL: clipURL,
+            recentClipURLs: recentClipURLs,
+            targetCols: cols,
+            edgeThreshold: edgeThreshold,
+            ambientIntensity: ambientIntensity,
+            powerState: powerState
+        )
+
+        vm.onSelectClip = { [weak self] url in
+            self?.selectClip(url)
+        }
+        vm.onRemoveRecentClip = { [weak self] url in
+            self?.removeRecentClip(url)
+        }
+        vm.onSelectMainDisplay = { [weak self] displayID in
+            self?.selectMainDisplay(displayID)
+        }
+        vm.onColsChanged = { [weak self] newCols in
+            guard let self else { return }
+            self.renderer?.targetCols = newCols
+            self.settings.targetCols = newCols
+            AppSettingsStore.save(self.settings)
+        }
+        vm.onEdgeThresholdChanged = { [weak self] newEdge in
+            guard let self else { return }
+            self.renderer?.edgeThreshold = newEdge
+            self.settings.edgeThreshold = newEdge
+            AppSettingsStore.save(self.settings)
+        }
+        vm.onAmbientIntensityChanged = { [weak self] newIntensity in
+            guard let self else { return }
+            self.renderer?.ambientIntensity = newIntensity
+            self.settings.ambientIntensity = newIntensity
+            AppSettingsStore.save(self.settings)
+        }
+        vm.onTogglePause = { [weak self] in
+            guard let self, let renderer = self.renderer else { return }
+            renderer.isManuallyPaused.toggle()
+            self.viewModel?.isPaused = renderer.isManuallyPaused
+        }
+        vm.onQuit = {
+            NSApp.terminate(nil)
+        }
+        self.viewModel = vm
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let hosting = NSHostingController(rootView: MenuBarPopoverView(viewModel: vm))
+        hosting.sizingOptions = .preferredContentSize
+        popover.contentViewController = hosting
+        self.popover = popover
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.title = "WP"
+            button.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+        }
+        self.statusItem = item
+    }
+
+    private func selectClip(_ url: URL?) {
+        guard let renderer else { return }
+        let resolvedURL = url?.standardizedFileURL
+        do {
+            try renderer.loadClip(url: resolvedURL)
+            viewModel?.clipError = nil
+        } catch {
+            viewModel?.clipError = "Fehler beim Laden: \(error)"
+            return
+        }
+
+        viewModel?.clipURL = resolvedURL
+        settings.lastClipPath = resolvedURL?.path
+        if let resolvedURL {
+            settings.recordRecentClip(resolvedURL.path)
+            viewModel?.recentClipURLs = settings.recentClipPaths.map { URL(fileURLWithPath: $0) }
+        }
+        AppSettingsStore.save(settings)
+
+        clipLoadGeneration &+= 1
+        if let resolvedURL {
+            loadAmbientProfile(for: resolvedURL)
+        } else {
+            ambientProfile = nil
+            renderer.updateAmbientProfile(nil)
+        }
+    }
+
+    private func removeRecentClip(_ url: URL) {
+        settings.removeRecentClip(url.path)
+        AppSettingsStore.save(settings)
+        viewModel?.recentClipURLs = settings.recentClipPaths.map { URL(fileURLWithPath: $0) }
+    }
+
+    private func loadAmbientProfile(for url: URL) {
+        clipLoadGeneration &+= 1
+        let generation = clipLoadGeneration
+        Task {
+            let profile = await ClipProfileLoader.loadProfile(from: url)
+            await MainActor.run {
+                guard self.clipLoadGeneration == generation else { return }
+                self.ambientProfile = profile
+                self.renderer?.updateAmbientProfile(profile)
+            }
+        }
+    }
+
+    private func selectMainDisplay(_ displayID: DisplayID) {
+        guard !currentFingerprintSet.isEmpty else { return }
+        overrideStore.setOverride(displayID, for: currentFingerprintSet)
+        refreshTopology()
     }
 
     private func refreshTopology() {
@@ -123,6 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let screenMap = ScreenDescriptorFactory.screenMap(from: screens)
         let primaryID = descriptors.first?.id
         let fingerprintSet = Set(descriptors.map(\.fingerprint))
+        self.currentFingerprintSet = fingerprintSet
+
         let override = overrideStore.override(for: fingerprintSet)
         let topology = TopologyEngine.compute(
             descriptors: descriptors,
@@ -131,73 +307,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         renderer?.updateTopology(topology, screens: screenMap, profile: ambientProfile)
+        viewModel?.topology = topology
+        syncDisplayDecisions()
+    }
+
+    private func syncDisplayDecisions() {
+        guard let renderer, let topology = renderer.currentTopology else { return }
+        var decisions: [DisplayID: PowerGuardDecision] = [:]
+        for node in topology.displays {
+            decisions[node.id] = renderer.powerDecision(for: node.id)
+        }
+        viewModel?.displayDecisions = decisions
     }
 
     @objc private func screenParametersChanged() {
         hotplugDebouncer?.receive(ScreenDescriptorFactory.descriptors(from: NSScreen.screens))
     }
 
-    private func setupStatusBar() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "WP"
-        item.button?.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
-
-        let menu = NSMenu()
-
-        for cols in [240, 320, 420, 560, 720, 960] {
-            let entry = NSMenuItem(
-                title: "\(cols) Spalten",
-                action: #selector(selectCols(_:)),
-                keyEquivalent: ""
-            )
-            entry.target = self
-            entry.tag = cols
-            entry.state = (renderer?.targetCols == cols) ? .on : .off
-            menu.addItem(entry)
-            colMenuItems[cols] = entry
+    @objc private func togglePopover(_ sender: AnyObject?) {
+        guard let popover, let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(sender)
+        } else {
+            syncDisplayDecisions()
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
-
-        menu.addItem(NSMenuItem.separator())
-
-        let pauseItem = NSMenuItem(
-            title: "Pause",
-            action: #selector(togglePause(_:)),
-            keyEquivalent: "p"
-        )
-        pauseItem.target = self
-        menu.addItem(pauseItem)
-        self.pauseMenuItem = pauseItem
-
-        menu.addItem(NSMenuItem.separator())
-
-        let quitItem = NSMenuItem(
-            title: "Quit",
-            action: #selector(quitApp),
-            keyEquivalent: "q"
-        )
-        quitItem.target = self
-        menu.addItem(quitItem)
-
-        item.menu = menu
-        self.statusItem = item
-    }
-
-    @objc private func selectCols(_ sender: NSMenuItem) {
-        let newCols = sender.tag
-        renderer?.targetCols = newCols
-        for (cols, menuItem) in colMenuItems {
-            menuItem.state = (cols == newCols) ? .on : .off
-        }
-    }
-
-    @objc private func togglePause(_ sender: NSMenuItem) {
-        guard let renderer else { return }
-        renderer.isManuallyPaused.toggle()
-        sender.title = renderer.isManuallyPaused ? "Resume" : "Pause"
-    }
-
-    @objc private func quitApp() {
-        NSApp.terminate(nil)
     }
 }
 

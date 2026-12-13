@@ -6,6 +6,7 @@ import simd
 
 import ClipAnalysis
 import DisplayTopology
+import PowerGuard
 
 /// Renders a single `NSScreen` as either the video-ASCII `.main` view or the
 /// procedural flow-field `.ambient` view, driven by the screen's `CADisplayLink`.
@@ -21,12 +22,19 @@ public final class ScreenRenderer: NSObject {
     public let context: MetalContext
 
     /// Only relevant for the `.main` role; `nil` for `.ambient`.
-    private let videoFeed: VideoTextureFeed?
+    private var videoFeed: VideoTextureFeed?
+    private let onOcclusionChange: ((Bool) -> Void)?
 
     private var wallpaperWindow: DesktopWallpaperWindow?
     private var displayLink: CADisplayLink?
     private let startTime: CFTimeInterval = CACurrentMediaTime()
     private var isOccluded: Bool = false
+
+    public var powerDecision: PowerGuardDecision {
+        didSet {
+            if powerDecision != oldValue { updatePlaybackState() }
+        }
+    }
 
     public var targetCols: Int {
         didSet {
@@ -43,6 +51,12 @@ public final class ScreenRenderer: NSObject {
     public var contrastBoost: Float = 1.15 {
         didSet {
             if contrastBoost != oldValue { renderSingleFrame() }
+        }
+    }
+
+    public var ambientIntensity: Float = 1.0 {
+        didSet {
+            if ambientIntensity != oldValue { renderSingleFrame() }
         }
     }
 
@@ -79,7 +93,8 @@ public final class ScreenRenderer: NSObject {
         videoFeed: VideoTextureFeed?,
         targetCols: Int,
         targetFPS: Int,
-        edgeThreshold: Float
+        edgeThreshold: Float,
+        onOcclusionChange: ((Bool) -> Void)? = nil
     ) {
         self.screen = screen
         self.role = role
@@ -88,6 +103,8 @@ public final class ScreenRenderer: NSObject {
         self.targetCols = targetCols
         self.targetFPS = max(12, targetFPS)
         self.edgeThreshold = edgeThreshold
+        self.onOcclusionChange = onOcclusionChange
+        self.powerDecision = PowerGuardDecision(framesPerSecond: max(1, targetFPS), reason: .active)
         super.init()
     }
 
@@ -99,16 +116,13 @@ public final class ScreenRenderer: NSObject {
         stop()
 
         let desktopWindow = DesktopWallpaperWindow(screen: screen) { [weak self] isVisible in
-            self?.isOccluded = !isVisible
+            let occluded = !isVisible
+            self?.isOccluded = occluded
+            self?.onOcclusionChange?(occluded)
             self?.updatePlaybackState()
         }
         desktopWindow.metalView.metalLayer?.device = context.device
         self.wallpaperWindow = desktopWindow
-
-        let link = screen.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
-        link.add(to: .main, forMode: .common)
-        self.displayLink = link
-        applyFrameRateRange()
 
         desktopWindow.show()
         updatePlaybackState()
@@ -129,19 +143,48 @@ public final class ScreenRenderer: NSObject {
         renderSingleFrame()
     }
 
+    public func updateVideoFeed(_ newFeed: VideoTextureFeed?) {
+        videoFeed?.pause()
+        self.videoFeed = newFeed
+        updatePlaybackState()
+        renderSingleFrame()
+    }
+
     private func applyFrameRateRange() {
         guard let displayLink else { return }
-        let maxFPS = Float(max(12, targetFPS))
-        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 12, maximum: maxFPS, preferred: maxFPS)
+        let effectiveFPS = Float(max(1, min(targetFPS, powerDecision.framesPerSecond)))
+        let minFPS = min(Float(12), effectiveFPS)
+        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: minFPS, maximum: effectiveFPS, preferred: effectiveFPS)
     }
 
     private func updatePlaybackState() {
-        let shouldRun = !isOccluded && !isManuallyPaused
-        displayLink?.isPaused = !shouldRun
-        if shouldRun {
-            videoFeed?.play()
-        } else {
+        if powerDecision.shouldStopDisplayLink {
+            displayLink?.invalidate()
+            displayLink = nil
             videoFeed?.pause()
+            return
+        }
+
+        if isManuallyPaused || isOccluded || powerDecision.isStaticFrame || powerDecision.framesPerSecond <= 0 {
+            displayLink?.isPaused = true
+            videoFeed?.pause()
+            return
+        }
+
+        let wasStopped = (displayLink == nil)
+        if displayLink == nil, let wallpaperWindow {
+            _ = wallpaperWindow
+            let link = screen.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            link.add(to: .main, forMode: .common)
+            self.displayLink = link
+        }
+
+        applyFrameRateRange()
+        displayLink?.isPaused = false
+        videoFeed?.play()
+
+        if wasStopped {
+            renderSingleFrame()
         }
     }
 
@@ -206,7 +249,8 @@ public final class ScreenRenderer: NSObject {
             edgeThreshold: edgeThreshold,
             contrastBoost: contrastBoost,
             time: Float(CACurrentMediaTime() - startTime),
-            ambientProfile: ambientProfile
+            ambientProfile: ambientProfile,
+            ambientIntensity: ambientIntensity
         )
 
         encoder.setRenderPipelineState(context.mainPipeline)
@@ -232,7 +276,8 @@ public final class ScreenRenderer: NSObject {
             facingEdge: facingEdge,
             time: Float(CACurrentMediaTime() - startTime),
             glyphCount: context.glyphAtlas.glyphCount,
-            densityCount: context.glyphAtlas.densityCount
+            densityCount: context.glyphAtlas.densityCount,
+            ambientIntensity: ambientIntensity
         )
 
         encoder.setRenderPipelineState(context.ambientPipeline)
