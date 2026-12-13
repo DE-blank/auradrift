@@ -55,4 +55,18 @@ public struct ASCIIFraming: Equatable, Sendable {
 
         return ASCIIFraming(cols: cols, rows: rows, videoScale: scale, videoOffset: offset)
     }
+
+    /// Computes the column count for `targetWidth` (in logical points) that preserves
+    /// the same logical character width as `referenceCols` on `referenceWidth`.
+    public static func columnsForConsistentCellSize(
+        referenceWidth: CGFloat,
+        referenceCols: Int,
+        targetWidth: CGFloat
+    ) -> Int {
+        let safeRefWidth = max(1.0, Double(referenceWidth))
+        let safeTargetWidth = max(1.0, Double(targetWidth))
+        let safeRefCols = max(16, referenceCols)
+        let cellWidthPt = safeRefWidth / Double(safeRefCols)
+        return max(16, Int((safeTargetWidth / cellWidthPt).rounded()))
+    }
 }

@@ -12,9 +12,37 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "DisplayTopology",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .testTarget(
+            name: "DisplayTopologyTests",
+            dependencies: ["DisplayTopology"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .target(
+            name: "ClipAnalysis",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .testTarget(
+            name: "ClipAnalysisTests",
+            dependencies: ["ClipAnalysis"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .target(
             name: "MetalRenderer",
+            dependencies: ["DisplayTopology", "ClipAnalysis"],
             resources: [
-                .copy("Resources/ASCIIShader.metal")
+                .copy("Resources/ASCIIShader.metal"),
+                .copy("Resources/AmbientShader.metal")
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -22,14 +50,14 @@ let package = Package(
         ),
         .executableTarget(
             name: "WallpaperApp",
-            dependencies: ["MetalRenderer"],
+            dependencies: ["MetalRenderer", "DisplayTopology", "ClipAnalysis"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
         ),
         .testTarget(
             name: "MetalRendererTests",
-            dependencies: ["MetalRenderer"],
+            dependencies: ["MetalRenderer", "ClipAnalysis", "DisplayTopology"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

@@ -55,7 +55,7 @@ public final class MetalHostView: NSView {
 public final class DesktopWallpaperWindow {
     public let window: NSWindow
     public let metalView: MetalHostView
-    public let screen: NSScreen
+    public private(set) var screen: NSScreen
 
     private var occlusionObserver: NSObjectProtocol?
     private let onOcclusionChange: (Bool) -> Void
@@ -111,6 +111,15 @@ public final class DesktopWallpaperWindow {
         let visible = isVisibleOnScreen
         print("[OcclusionSpike] initial visible=\(visible)")
         onOcclusionChange(visible)
+    }
+
+    public func update(for screen: NSScreen) {
+        self.screen = screen
+        let frame = screen.frame
+        if window.frame != frame {
+            window.setFrame(frame, display: false)
+        }
+        metalView.syncLayerScale()
     }
 
     public func close() {
