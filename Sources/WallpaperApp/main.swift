@@ -313,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try renderer.loadClip(url: resolvedURL)
             viewModel?.clipError = nil
         } catch {
-            viewModel?.clipError = "Fehler beim Laden: \(error)"
+            viewModel?.clipError = "Failed to load: \(error)"
             return
         }
 

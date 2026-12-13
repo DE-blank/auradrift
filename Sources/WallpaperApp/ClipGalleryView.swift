@@ -33,13 +33,13 @@ struct ClipGalleryView: View {
     private var toolbar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Clip-Galerie")
+                Text("Clip Gallery")
                     .font(.headline)
                 HStack(spacing: 5) {
                     Image(systemName: viewModel.libraryFolderURL == nil ? "folder" : "folder.fill")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(viewModel.libraryFolderURL?.lastPathComponent ?? "Kein Ordner gewählt")
+                    Text(viewModel.libraryFolderURL?.lastPathComponent ?? "No folder selected")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -49,17 +49,17 @@ struct ClipGalleryView: View {
 
             Spacer()
 
-            Button("Ordner wählen…") {
+            Button("Choose Folder…") {
                 viewModel.openFolderPanel()
             }
             .controlSize(.small)
 
-            Button("Clip hinzufügen…") {
+            Button("Add Clip…") {
                 viewModel.openClipPanel()
             }
             .controlSize(.small)
 
-            Button("Default-Motiv") {
+            Button("Default") {
                 viewModel.clipError = nil
                 viewModel.onSelectClip?(nil)
             }
@@ -78,14 +78,14 @@ struct ClipGalleryView: View {
                 Image(systemName: "photo.on.rectangle.angled")
                     .font(.system(size: 32))
                     .foregroundStyle(.secondary)
-                Text("Keine Clips in der Galerie")
+                Text("No Clips in Gallery")
                     .font(.subheadline.weight(.semibold))
-                Text("Ordner wählen oder Videos/Bilder (.mp4, .mov, .png, .jpg) direkt hierher ziehen.")
+                Text("Choose a folder or drag videos/images (.mp4, .mov, .png, .jpg) here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
-                Button("Ordner wählen…") {
+                Button("Choose Folder…") {
                     viewModel.openFolderPanel()
                 }
                 .buttonStyle(.borderedProminent)
@@ -177,7 +177,7 @@ final class ClipGalleryWindowController {
             backing: .buffered,
             defer: false
         )
-        panel.title = "Clip-Galerie"
+        panel.title = "Clip Gallery"
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.isReleasedWhenClosed = false

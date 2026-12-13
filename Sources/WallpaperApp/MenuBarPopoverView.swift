@@ -27,7 +27,7 @@ final class WallpaperViewModel: ObservableObject {
     }
 
     var resolvedAmbientModeLabel: String {
-        AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile) == .mirrorWarp ? "Mirror-Warp" : "Nebel"
+        AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile) == .mirrorWarp ? "Mirror-Warp" : "Nebula"
     }
     @Published var displayDecisions: [DisplayID: PowerGuardDecision] = [:]
     @Published var targetCols: Double
@@ -150,7 +150,7 @@ final class WallpaperViewModel: ObservableObject {
 
         let ext = resolvedURL.pathExtension.lowercased()
         guard Self.supportedExtensions.contains(ext) else {
-            clipError = "Nicht unterstütztes Format: .\(ext.isEmpty ? "?" : ext)"
+            clipError = "Unsupported format: .\(ext.isEmpty ? "?" : ext)"
             return
         }
         clipError = nil
@@ -162,7 +162,7 @@ final class WallpaperViewModel: ObservableObject {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Wallpaper-Ordner wählen"
+        panel.message = "Choose wallpaper folder"
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
             clipError = nil
@@ -202,22 +202,22 @@ final class WallpaperViewModel: ObservableObject {
             launchAtLoginError = nil
         } catch {
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            launchAtLoginError = "Nur im .app-Bundle verfügbar (\(error.localizedDescription))"
+            launchAtLoginError = "Only available in .app bundle (\(error.localizedDescription))"
         }
     }
 
     var powerStatusText: String {
         if powerState.isScreenLocked {
-            return "Inaktiv • 0 FPS"
+            return "Inactive • 0 FPS"
         }
         if powerState.isLowPowerModeEnabled {
-            return "Stromsparmodus • 0 FPS"
+            return "Low Power Mode • 0 FPS"
         }
         switch powerState.source {
         case .ac:
-            return "Netzteil • 20 FPS"
+            return "AC Power • 20 FPS"
         case .battery:
-            return "Akku • 12 FPS"
+            return "Battery • 12 FPS"
         }
     }
 
@@ -264,7 +264,7 @@ struct MenuBarPopoverView: View {
                 viewModel.onTogglePause?()
             } label: {
                 Label(
-                    viewModel.isPaused ? "Fortsetzen" : "Pause",
+                    viewModel.isPaused ? "Resume" : "Pause",
                     systemImage: viewModel.isPaused ? "play.fill" : "pause.fill"
                 )
             }
@@ -282,34 +282,34 @@ struct MenuBarPopoverView: View {
                     heroThumbnail
                 }
                 .buttonStyle(.plain)
-                .help("Clip-Galerie öffnen")
+                .help("Open Clip Gallery")
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(viewModel.clipURL?.deletingPathExtension().lastPathComponent ?? "Prozedurales Default-Motiv")
+                    Text(viewModel.clipURL?.deletingPathExtension().lastPathComponent ?? "Procedural Default")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
 
                     if let folder = viewModel.libraryFolderURL {
-                        Text("\(folder.lastPathComponent) • \(viewModel.allLibraryClips.count) Clips")
+                        Text("\(folder.lastPathComponent) • \(viewModel.allLibraryClips.count) clips")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     } else {
-                        Text("\(viewModel.allLibraryClips.count) Clips • Datei/Ordner droppen")
+                        Text("\(viewModel.allLibraryClips.count) clips • Drop file or folder")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
                     HStack(spacing: 6) {
-                        Button("Galerie…") {
+                        Button("Gallery…") {
                             viewModel.onOpenGallery?()
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
 
-                        Button("Ordner…") {
+                        Button("Folder…") {
                             viewModel.openFolderPanel()
                         }
                         .controlSize(.small)
@@ -384,7 +384,7 @@ struct MenuBarPopoverView: View {
 
     private var recentClipsList: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Zuletzt genutzt")
+            Text("Recent")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
 
@@ -449,7 +449,7 @@ struct MenuBarPopoverView: View {
                             .padding(3)
                     }
                     .buttonStyle(.plain)
-                    .help("Aus Verlauf entfernen")
+                    .help("Remove from recents")
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -464,12 +464,12 @@ struct MenuBarPopoverView: View {
     private var topologySection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Monitore (Klick = Main)")
+                Text("Displays (click to set main)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let count = viewModel.topology?.displays.count {
-                    Text("\(count) aktiv")
+                    Text("\(count) active")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -495,10 +495,10 @@ struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text("ASCII-Auflösung")
+                    Text("ASCII Resolution")
                         .font(.caption)
                     Spacer()
-                    Text("\(Int(viewModel.targetCols.rounded())) Spalten")
+                    Text("\(Int(viewModel.targetCols.rounded())) cols")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -510,7 +510,7 @@ struct MenuBarPopoverView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text("Outline-Stärke")
+                    Text("Outline Strength")
                         .font(.caption)
                     Spacer()
                     Text("\(Int((viewModel.outlineStrength * 100).rounded())) %")
@@ -525,7 +525,7 @@ struct MenuBarPopoverView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text("Ambient-Intensität")
+                    Text("Ambient Intensity")
                         .font(.caption)
                     Spacer()
                     Text("\(Int((viewModel.ambientIntensity * 100).rounded())) %")
@@ -540,16 +540,16 @@ struct MenuBarPopoverView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("Darstellung (Light / Dark)")
+                    Text("Appearance (Light / Dark)")
                         .font(.caption)
                     Spacer()
                     if viewModel.renderTheme == .auto {
-                        Text("Aktiv: \(viewModel.resolvedThemeLabel)")
+                        Text("Active: \(viewModel.resolvedThemeLabel)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                 }
-                Picker("Darstellung", selection: $viewModel.renderTheme) {
+                Picker("Appearance", selection: $viewModel.renderTheme) {
                     Text("Auto").tag(RenderTheme.auto)
                     Text("Dark").tag(RenderTheme.dark)
                     Text("Light").tag(RenderTheme.light)
@@ -563,18 +563,18 @@ struct MenuBarPopoverView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("Ambient-Modus")
+                    Text("Ambient Mode")
                         .font(.caption)
                     Spacer()
                     if viewModel.ambientMode == .auto {
-                        Text("Aktiv: \(viewModel.resolvedAmbientModeLabel)")
+                        Text("Active: \(viewModel.resolvedAmbientModeLabel)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                 }
-                Picker("Ambient-Modus", selection: $viewModel.ambientMode) {
+                Picker("Ambient Mode", selection: $viewModel.ambientMode) {
                     Text("Auto").tag(AmbientMode.auto)
-                    Text("Nebel").tag(AmbientMode.nebula)
+                    Text("Nebula").tag(AmbientMode.nebula)
                     Text("Mirror-Warp").tag(AmbientMode.mirrorWarp)
                 }
                 .pickerStyle(.segmented)
@@ -584,7 +584,7 @@ struct MenuBarPopoverView: View {
                 }
             }
 
-            Toggle("Weicher Loop-Übergang (Crossfade)", isOn: $viewModel.crossfadeEnabled)
+            Toggle("Smooth Loop Crossfade", isOn: $viewModel.crossfadeEnabled)
                 .toggleStyle(.checkbox)
                 .font(.caption)
                 .onChange(of: viewModel.crossfadeEnabled) { _, enabled in
@@ -602,7 +602,7 @@ struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Toggle(
-                    "Beim Anmelden starten",
+                    "Launch at Login",
                     isOn: Binding(
                         get: { viewModel.launchAtLogin },
                         set: { viewModel.setLaunchAtLogin($0) }
@@ -613,7 +613,7 @@ struct MenuBarPopoverView: View {
 
                 Spacer()
 
-                Button("Beenden") {
+                Button("Quit") {
                     viewModel.onQuit?()
                 }
                 .controlSize(.small)
@@ -691,7 +691,7 @@ private struct DisplayTopologyMapView: View {
                     }
                 }
             } else {
-                Text("Keine Monitore erkannt")
+                Text("No displays detected")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
