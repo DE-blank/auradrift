@@ -16,42 +16,104 @@ final class WallpaperViewModel: ObservableObject {
 
     @Published var clipURL: URL?
     @Published var recentClipURLs: [URL]
+    @Published var libraryFolderURL: URL?
+    @Published var folderClipURLs: [URL]
     @Published var topology: DisplayTopology?
     @Published var powerState: PowerState
+    @Published var ambientProfile: AmbientProfile?
+
+    var resolvedThemeLabel: String {
+        RenderTheme.resolve(preferred: renderTheme, profile: ambientProfile) == .light ? "Light" : "Dark"
+    }
+
+    var resolvedAmbientModeLabel: String {
+        AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile) == .mirrorWarp ? "Mirror-Warp" : "Nebel"
+    }
     @Published var displayDecisions: [DisplayID: PowerGuardDecision] = [:]
     @Published var targetCols: Double
     @Published var outlineStrength: Double
     @Published var ambientIntensity: Double
+    @Published var ambientMode: AmbientMode
+    @Published var renderTheme: RenderTheme
+    @Published var crossfadeEnabled: Bool
     @Published var isPaused: Bool = false
     @Published var launchAtLogin: Bool
     @Published var launchAtLoginError: String?
     @Published var clipError: String?
     @Published var isDropTargeted: Bool = false
+    @Published var isGalleryDropTargeted: Bool = false
 
     var onSelectClip: ((URL?) -> Void)?
+    var onSelectFolder: ((URL) -> Void)?
+    var onOpenGallery: (() -> Void)?
     var onRemoveRecentClip: ((URL) -> Void)?
     var onSelectMainDisplay: ((DisplayID) -> Void)?
     var onColsChanged: ((Int) -> Void)?
     var onEdgeThresholdChanged: ((Float) -> Void)?
     var onAmbientIntensityChanged: ((Float) -> Void)?
+    var onAmbientModeChanged: ((AmbientMode) -> Void)?
+    var onRenderThemeChanged: ((RenderTheme) -> Void)?
+    var onCrossfadeChanged: ((Bool) -> Void)?
     var onTogglePause: (() -> Void)?
     var onQuit: (() -> Void)?
 
     init(
         clipURL: URL?,
         recentClipURLs: [URL] = [],
+        libraryFolderURL: URL? = nil,
+        folderClipURLs: [URL] = [],
         targetCols: Int,
         edgeThreshold: Float,
         ambientIntensity: Float,
+        ambientMode: AmbientMode = .auto,
+        renderTheme: RenderTheme = .auto,
+        crossfadeEnabled: Bool = false,
         powerState: PowerState
     ) {
         self.clipURL = clipURL
         self.recentClipURLs = recentClipURLs
+        self.libraryFolderURL = libraryFolderURL
+        self.folderClipURLs = folderClipURLs
         self.targetCols = Double(targetCols)
         self.outlineStrength = Self.strength(fromEdgeThreshold: edgeThreshold)
         self.ambientIntensity = Double(ambientIntensity)
+        self.ambientMode = ambientMode
+        self.renderTheme = renderTheme
+        self.crossfadeEnabled = crossfadeEnabled
         self.powerState = powerState
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+    }
+
+    var allLibraryClips: [URL] {
+        var seen: Set<URL> = []
+        var result: [URL] = []
+        for url in folderClipURLs + recentClipURLs {
+            let key = url.standardizedFileURL
+            if seen.insert(key).inserted {
+                result.append(key)
+            }
+        }
+        return result
+    }
+
+    static func isImageURL(_ url: URL) -> Bool {
+        ["png", "jpg", "jpeg", "webp", "tiff", "heic"].contains(url.pathExtension.lowercased())
+    }
+
+    static func handleDrop(providers: [NSItemProvider], onURL: @escaping @MainActor (URL) -> Void) -> Bool {
+        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
+            return false
+        }
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+            guard let data,
+                  let url = URL(dataRepresentation: data, relativeTo: nil) else {
+                return
+            }
+            Task { @MainActor in
+                onURL(url)
+            }
+        }
+        return true
     }
 
     static func edgeThreshold(fromStrength strength: Double) -> Float {
@@ -65,8 +127,8 @@ final class WallpaperViewModel: ObservableObject {
     }
 
     func updateColsFromSlider(_ value: Double) {
-        let rounded = Int((value / 10.0).rounded() * 10.0)
-        onColsChanged?(max(120, min(960, rounded)))
+        let rounded = Int((value / 20.0).rounded() * 20.0)
+        onColsChanged?(max(120, min(1600, rounded)))
     }
 
     func updateOutlineStrengthFromSlider(_ value: Double) {
@@ -79,6 +141,13 @@ final class WallpaperViewModel: ObservableObject {
 
     func handleDroppedFile(_ url: URL) {
         let resolvedURL = url.standardizedFileURL
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: resolvedURL.path, isDirectory: &isDir), isDir.boolValue {
+            clipError = nil
+            onSelectFolder?(resolvedURL)
+            return
+        }
+
         let ext = resolvedURL.pathExtension.lowercased()
         guard Self.supportedExtensions.contains(ext) else {
             clipError = "Nicht unterstütztes Format: .\(ext.isEmpty ? "?" : ext)"
@@ -86,6 +155,19 @@ final class WallpaperViewModel: ObservableObject {
         }
         clipError = nil
         onSelectClip?(resolvedURL)
+    }
+
+    func openFolderPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Wallpaper-Ordner wählen"
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            clipError = nil
+            onSelectFolder?(url.standardizedFileURL)
+        }
     }
 
     func openClipPanel() {
@@ -149,19 +231,18 @@ final class WallpaperViewModel: ObservableObject {
 
 struct MenuBarPopoverView: View {
     @ObservedObject var viewModel: WallpaperViewModel
+    @ObservedObject var thumbnailCache: ClipThumbnailCache
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             headerSection
-            Divider()
             clipSection
             topologySection
             slidersSection
-            Divider()
             footerSection
         }
         .padding(14)
-        .frame(width: 330)
+        .frame(width: 342)
     }
 
     private var headerSection: some View {
@@ -179,8 +260,13 @@ struct MenuBarPopoverView: View {
                 }
             }
             Spacer()
-            Button(viewModel.isPaused ? "Fortsetzen" : "Pause") {
+            Button {
                 viewModel.onTogglePause?()
+            } label: {
+                Label(
+                    viewModel.isPaused ? "Fortsetzen" : "Pause",
+                    systemImage: viewModel.isPaused ? "play.fill" : "pause.fill"
+                )
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -189,69 +275,111 @@ struct MenuBarPopoverView: View {
 
     private var clipSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Clip / Motiv")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button {
+                    viewModel.onOpenGallery?()
+                } label: {
+                    heroThumbnail
+                }
+                .buttonStyle(.plain)
+                .help("Clip-Galerie öffnen")
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: viewModel.clipURL == nil ? "sparkles" : "film")
-                        .foregroundStyle(viewModel.isDropTargeted ? Color.accentColor : Color.secondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(viewModel.clipURL?.lastPathComponent ?? "Prozedurales Default-Motiv")
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("Drag & Drop (.mp4, .mov, .png, .jpg)")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(viewModel.clipURL?.deletingPathExtension().lastPathComponent ?? "Prozedurales Default-Motiv")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    if let folder = viewModel.libraryFolderURL {
+                        Text("\(folder.lastPathComponent) • \(viewModel.allLibraryClips.count) Clips")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text("\(viewModel.allLibraryClips.count) Clips • Datei/Ordner droppen")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    Spacer()
-                }
 
-                HStack(spacing: 8) {
-                    Button("Clip wählen…") {
-                        viewModel.openClipPanel()
+                    HStack(spacing: 6) {
+                        Button("Galerie…") {
+                            viewModel.onOpenGallery?()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button("Ordner…") {
+                            viewModel.openFolderPanel()
+                        }
+                        .controlSize(.small)
+
+                        Button("Default") {
+                            viewModel.clipError = nil
+                            viewModel.onSelectClip?(nil)
+                        }
+                        .controlSize(.small)
+                        .disabled(viewModel.clipURL == nil)
                     }
-                    .controlSize(.small)
-
-                    Button("Default") {
-                        viewModel.clipError = nil
-                        viewModel.onSelectClip?(nil)
-                    }
-                    .controlSize(.small)
-                    .disabled(viewModel.clipURL == nil)
-
-                    Spacer()
+                    .padding(.top, 2)
                 }
-
-                if let clipError = viewModel.clipError {
-                    Text(clipError)
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                }
+                Spacer(minLength: 0)
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(viewModel.isDropTargeted ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(
-                        viewModel.isDropTargeted ? Color.accentColor : Color.primary.opacity(0.12),
-                        style: StrokeStyle(lineWidth: 1, dash: viewModel.isDropTargeted ? [4, 3] : [])
-                    )
-            )
-            .onDrop(of: [.fileURL], isTargeted: $viewModel.isDropTargeted) { providers in
-                handleDrop(providers: providers)
+
+            if let clipError = viewModel.clipError {
+                Text(clipError)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
             }
 
             if !viewModel.recentClipURLs.isEmpty {
                 recentClipsList
             }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(viewModel.isDropTargeted ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    viewModel.isDropTargeted ? Color.accentColor : Color.primary.opacity(0.10),
+                    style: StrokeStyle(lineWidth: 1, dash: viewModel.isDropTargeted ? [4, 3] : [])
+                )
+        )
+        .onDrop(of: [.fileURL], isTargeted: $viewModel.isDropTargeted) { providers in
+            WallpaperViewModel.handleDrop(providers: providers) { url in
+                viewModel.handleDroppedFile(url)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var heroThumbnail: some View {
+        let thumb = viewModel.clipURL.flatMap { thumbnailCache.thumbnail(for: $0) }
+        Group {
+            if let thumb {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color.primary.opacity(0.09)
+                    Image(systemName: viewModel.clipURL == nil ? "sparkles" : "film")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 96, height: 54)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+        )
     }
 
     private var recentClipsList: some View {
@@ -260,13 +388,13 @@ struct MenuBarPopoverView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
 
-            if viewModel.recentClipURLs.count <= 4 {
+            if viewModel.recentClipURLs.count <= 3 {
                 recentClipRows()
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     recentClipRows()
                 }
-                .frame(height: 116)
+                .frame(height: 88)
             }
         }
     }
@@ -282,9 +410,21 @@ struct MenuBarPopoverView: View {
                         viewModel.onSelectClip?(url)
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: Self.isImageURL(url) ? "photo" : "film")
-                                .font(.caption2)
-                                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color.primary.opacity(0.08))
+                                if let thumb = thumbnailCache.thumbnail(for: url) {
+                                    Image(nsImage: thumb)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                } else {
+                                    Image(systemName: WallpaperViewModel.isImageURL(url) ? "photo" : "film")
+                                        .font(.caption2)
+                                        .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                                }
+                            }
+                            .frame(width: 32, height: 18)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
                             Text(url.lastPathComponent)
                                 .font(.caption)
                                 .lineLimit(1)
@@ -319,10 +459,6 @@ struct MenuBarPopoverView: View {
                 )
             }
         }
-    }
-
-    private static func isImageURL(_ url: URL) -> Bool {
-        ["png", "jpg", "jpeg", "webp", "tiff", "heic"].contains(url.pathExtension.lowercased())
     }
 
     private var topologySection: some View {
@@ -366,7 +502,7 @@ struct MenuBarPopoverView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                Slider(value: $viewModel.targetCols, in: 120...960, step: 10)
+                Slider(value: $viewModel.targetCols, in: 120...1600, step: 20)
                     .onChange(of: viewModel.targetCols) { _, newValue in
                         viewModel.updateColsFromSlider(newValue)
                     }
@@ -401,7 +537,65 @@ struct MenuBarPopoverView: View {
                         viewModel.updateAmbientIntensityFromSlider(newValue)
                     }
             }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Darstellung (Light / Dark)")
+                        .font(.caption)
+                    Spacer()
+                    if viewModel.renderTheme == .auto {
+                        Text("Aktiv: \(viewModel.resolvedThemeLabel)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Picker("Darstellung", selection: $viewModel.renderTheme) {
+                    Text("Auto").tag(RenderTheme.auto)
+                    Text("Dark").tag(RenderTheme.dark)
+                    Text("Light").tag(RenderTheme.light)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: viewModel.renderTheme) { _, newTheme in
+                    viewModel.onRenderThemeChanged?(newTheme)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Ambient-Modus")
+                        .font(.caption)
+                    Spacer()
+                    if viewModel.ambientMode == .auto {
+                        Text("Aktiv: \(viewModel.resolvedAmbientModeLabel)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Picker("Ambient-Modus", selection: $viewModel.ambientMode) {
+                    Text("Auto").tag(AmbientMode.auto)
+                    Text("Nebel").tag(AmbientMode.nebula)
+                    Text("Mirror-Warp").tag(AmbientMode.mirrorWarp)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: viewModel.ambientMode) { _, newMode in
+                    viewModel.onAmbientModeChanged?(newMode)
+                }
+            }
+
+            Toggle("Weicher Loop-Übergang (Crossfade)", isOn: $viewModel.crossfadeEnabled)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .onChange(of: viewModel.crossfadeEnabled) { _, enabled in
+                    viewModel.onCrossfadeChanged?(enabled)
+                }
         }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.primary.opacity(0.05))
+        )
     }
 
     private var footerSection: some View {
@@ -432,22 +626,6 @@ struct MenuBarPopoverView: View {
                     .lineLimit(2)
             }
         }
-    }
-
-    private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
-            return false
-        }
-        provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
-            guard let data,
-                  let url = URL(dataRepresentation: data, relativeTo: nil) else {
-                return
-            }
-            Task { @MainActor in
-                viewModel.handleDroppedFile(url)
-            }
-        }
-        return true
     }
 }
 

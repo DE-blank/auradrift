@@ -1,34 +1,52 @@
 import Foundation
 
+import MetalRenderer
+
 /// Persisted user preferences restored on launch unless overridden by CLI flags.
 struct AppSettings: Codable, Equatable {
     var lastClipPath: String?
+    var libraryFolderPath: String?
     var targetCols: Int = 560
     var edgeThreshold: Float = 0.18
     var ambientIntensity: Float = 1.0
     var recentClipPaths: [String] = []
+    var ambientMode: String = AmbientMode.auto.rawValue
+    var renderTheme: String = RenderTheme.auto.rawValue
+    var crossfadeEnabled: Bool = false
 
     init(
         lastClipPath: String? = nil,
+        libraryFolderPath: String? = nil,
         targetCols: Int = 560,
         edgeThreshold: Float = 0.18,
         ambientIntensity: Float = 1.0,
-        recentClipPaths: [String] = []
+        recentClipPaths: [String] = [],
+        ambientMode: String = AmbientMode.auto.rawValue,
+        renderTheme: String = RenderTheme.auto.rawValue,
+        crossfadeEnabled: Bool = false
     ) {
         self.lastClipPath = lastClipPath
+        self.libraryFolderPath = libraryFolderPath
         self.targetCols = targetCols
         self.edgeThreshold = edgeThreshold
         self.ambientIntensity = ambientIntensity
         self.recentClipPaths = recentClipPaths
+        self.ambientMode = ambientMode
+        self.renderTheme = renderTheme
+        self.crossfadeEnabled = crossfadeEnabled
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.lastClipPath = try container.decodeIfPresent(String.self, forKey: .lastClipPath)
+        self.libraryFolderPath = try container.decodeIfPresent(String.self, forKey: .libraryFolderPath)
         self.targetCols = try container.decodeIfPresent(Int.self, forKey: .targetCols) ?? 560
         self.edgeThreshold = try container.decodeIfPresent(Float.self, forKey: .edgeThreshold) ?? 0.18
         self.ambientIntensity = try container.decodeIfPresent(Float.self, forKey: .ambientIntensity) ?? 1.0
         self.recentClipPaths = try container.decodeIfPresent([String].self, forKey: .recentClipPaths) ?? []
+        self.ambientMode = try container.decodeIfPresent(String.self, forKey: .ambientMode) ?? AmbientMode.auto.rawValue
+        self.renderTheme = try container.decodeIfPresent(String.self, forKey: .renderTheme) ?? RenderTheme.auto.rawValue
+        self.crossfadeEnabled = try container.decodeIfPresent(Bool.self, forKey: .crossfadeEnabled) ?? false
     }
 
     mutating func recordRecentClip(_ path: String, maxCount: Int = 8) {
@@ -62,5 +80,32 @@ enum AppSettingsStore {
     static func save(_ settings: AppSettings, defaults: UserDefaults = .standard) {
         guard let data = try? JSONEncoder().encode(settings) else { return }
         defaults.set(data, forKey: storageKey)
+    }
+}
+
+enum ClipLibraryScanner {
+    static let supportedExtensions: Set<String> = [
+        "mp4", "mov", "png", "jpg", "jpeg", "webp", "tiff", "heic"
+    ]
+
+    static func scanFolder(at folderURL: URL) -> [URL] {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: folderURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        return entries
+            .filter { url in
+                let isRegular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+                return isRegular && supportedExtensions.contains(url.pathExtension.lowercased())
+            }
+            .map(\.standardizedFileURL)
+            .sorted {
+                $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending
+            }
     }
 }

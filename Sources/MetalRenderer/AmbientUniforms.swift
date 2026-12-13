@@ -7,7 +7,7 @@ import ClipAnalysis
 ///
 /// Layout assumptions (identical in Swift and MSL): `float4`/`SIMD4<Float>` = 16 B
 /// aligned to 16 B, `float2`/`SIMD2<Float>` = 8 B aligned to 8 B, `Float` = 4 B,
-/// `UInt32` = 4 B. `ambientIntensity` + `_pad0` + `_pad1` occupy offsets
+/// `UInt32` = 4 B. `ambientIntensity` + `ambientMode` + `hasVideo` + `_pad1` occupy offsets
 /// 96–112, so the struct size lands exactly on its 16 B alignment:
 /// `size == stride == 112`.
 public struct AmbientUniforms {
@@ -23,8 +23,9 @@ public struct AmbientUniforms {
     public var densityCount: UInt32
     public var edgeDirection: UInt32
     public var ambientIntensity: Float = 1.0
-    public var _pad0: Float = 0.0
-    public var _pad1: SIMD2<Float> = .zero
+    public var ambientMode: UInt32 = 0
+    public var hasVideo: UInt32 = 0
+    public var isLightTheme: UInt32 = 0
 
     public init(
         gridSize: SIMD2<Float>,
@@ -38,7 +39,10 @@ public struct AmbientUniforms {
         glyphCount: UInt32,
         densityCount: UInt32,
         edgeDirection: UInt32,
-        ambientIntensity: Float = 1.0
+        ambientIntensity: Float = 1.0,
+        ambientMode: UInt32 = 0,
+        hasVideo: UInt32 = 0,
+        isLightTheme: UInt32 = 0
     ) {
         self.gridSize = gridSize
         self.baseColor = baseColor
@@ -52,6 +56,9 @@ public struct AmbientUniforms {
         self.densityCount = densityCount
         self.edgeDirection = edgeDirection
         self.ambientIntensity = ambientIntensity
+        self.ambientMode = ambientMode
+        self.hasVideo = hasVideo
+        self.isLightTheme = isLightTheme
     }
 
     /// Convenience initializer building uniforms from an `AmbientProfile`, the
@@ -66,7 +73,10 @@ public struct AmbientUniforms {
         time: Float,
         glyphCount: Int,
         densityCount: Int,
-        ambientIntensity: Float = 1.0
+        ambientIntensity: Float = 1.0,
+        ambientMode: ResolvedAmbientMode = .nebula,
+        hasVideo: Bool = false,
+        theme: ResolvedRenderTheme = .dark
     ) {
         let base: RGBColor
         let accent: RGBColor
@@ -103,7 +113,10 @@ public struct AmbientUniforms {
             glyphCount: UInt32(glyphCount),
             densityCount: UInt32(densityCount),
             edgeDirection: facingEdge.rawValue,
-            ambientIntensity: ambientIntensity
+            ambientIntensity: ambientIntensity,
+            ambientMode: ambientMode.rawValue,
+            hasVideo: hasVideo ? 1 : 0,
+            isLightTheme: theme.rawValue
         )
     }
 

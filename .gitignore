@@ -16,3 +16,7 @@ vids/
 *.mov
 !Tests/**/Fixtures/*.png
 .env
+
+# Packaged macOS app bundles
+dist/
+*.app

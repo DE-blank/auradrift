@@ -25,9 +25,23 @@ public final class MetalContext {
         self.fallbackTexture = try Self.makeFallbackTexture(device: device)
     }
 
-    /// Loads `ASCIIShader.metal` from the SwiftPM resource bundle and compiles an `MTLLibrary`.
+    /// Resolves a shader file across a `.app` bundle's `Contents/Resources/` first,
+    /// then `Bundle.main`, and finally SwiftPM's `Bundle.module`.
+    private static func shaderURL(forResource name: String, withExtension ext: String) -> URL? {
+        if let resourceBundleURL = Bundle.main.resourceURL?.appendingPathComponent("brunoswallpaper_MetalRenderer.bundle"),
+           let bundle = Bundle(url: resourceBundleURL),
+           let url = bundle.url(forResource: name, withExtension: ext) {
+            return url
+        }
+        if let url = Bundle.main.url(forResource: name, withExtension: ext) {
+            return url
+        }
+        return Bundle.module.url(forResource: name, withExtension: ext)
+    }
+
+    /// Loads `ASCIIShader.metal` from the MetalRenderer resource bundle and compiles an `MTLLibrary`.
     public static func loadShaderLibrary(device: MTLDevice) throws -> MTLLibrary {
-        guard let url = Bundle.module.url(forResource: "ASCIIShader", withExtension: "metal") else {
+        guard let url = Self.shaderURL(forResource: "ASCIIShader", withExtension: "metal") else {
             throw RendererError.shaderResourceMissing
         }
         let source = try String(contentsOf: url, encoding: .utf8)
@@ -38,9 +52,9 @@ public final class MetalContext {
         }
     }
 
-    /// Loads `AmbientShader.metal` from the SwiftPM resource bundle and compiles an `MTLLibrary`.
+    /// Loads `AmbientShader.metal` from the MetalRenderer resource bundle and compiles an `MTLLibrary`.
     public static func loadAmbientShaderLibrary(device: MTLDevice) throws -> MTLLibrary {
-        guard let url = Bundle.module.url(forResource: "AmbientShader", withExtension: "metal") else {
+        guard let url = Self.shaderURL(forResource: "AmbientShader", withExtension: "metal") else {
             throw RendererError.shaderResourceMissing
         }
         let source = try String(contentsOf: url, encoding: .utf8)

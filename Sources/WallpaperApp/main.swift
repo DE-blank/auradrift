@@ -60,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var renderer: MultiDisplayRenderer?
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var galleryController: ClipGalleryWindowController?
+    private let thumbnailCache = ClipThumbnailCache()
     private var viewModel: WallpaperViewModel?
     private var hotplugDebouncer: HotplugDebouncer?
     private var powerObserver: SystemPowerObserver?
@@ -88,6 +90,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let initialFPS = config.fps ?? 20
         let initialEdge = config.edgeThreshold ?? settings.edgeThreshold
         let initialAmbient = config.ambientIntensity ?? settings.ambientIntensity
+        let initialAmbientMode = AmbientMode(rawValue: settings.ambientMode) ?? .auto
+        let initialRenderTheme = RenderTheme(rawValue: settings.renderTheme) ?? .auto
+        let initialCrossfade = settings.crossfadeEnabled
+
+        let initialFolderURL: URL?
+        let initialFolderClips: [URL]
+        if let savedFolder = settings.libraryFolderPath {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: savedFolder, isDirectory: &isDir), isDir.boolValue {
+                let folderURL = URL(fileURLWithPath: savedFolder).standardizedFileURL
+                initialFolderURL = folderURL
+                initialFolderClips = ClipLibraryScanner.scanFolder(at: folderURL)
+            } else {
+                initialFolderURL = nil
+                initialFolderClips = []
+                settings.libraryFolderPath = nil
+            }
+        } else {
+            initialFolderURL = nil
+            initialFolderClips = []
+        }
 
         settings.pruneMissingRecentClips()
         if let initialClipURL {
@@ -97,6 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.targetCols = initialCols
         settings.edgeThreshold = initialEdge
         settings.ambientIntensity = initialAmbient
+        settings.ambientMode = initialAmbientMode.rawValue
+        settings.renderTheme = initialRenderTheme.rawValue
+        settings.crossfadeEnabled = initialCrossfade
         AppSettingsStore.save(settings)
 
         do {
@@ -107,6 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 edgeThreshold: initialEdge
             )
             renderer.ambientIntensity = initialAmbient
+            renderer.ambientMode = initialAmbientMode
+            renderer.renderTheme = initialRenderTheme
+            renderer.crossfadeEnabled = initialCrossfade
             self.renderer = renderer
         } catch {
             fputs("[WallpaperApp] Failed to start renderer: \(error)\n", stderr)
@@ -126,9 +155,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupViewModelAndPopover(
             clipURL: initialClipURL,
             recentClipURLs: settings.recentClipPaths.map { URL(fileURLWithPath: $0) },
+            libraryFolderURL: initialFolderURL,
+            folderClipURLs: initialFolderClips,
             cols: initialCols,
             edgeThreshold: initialEdge,
             ambientIntensity: initialAmbient,
+            ambientMode: initialAmbientMode,
+            renderTheme: initialRenderTheme,
+            crossfadeEnabled: initialCrossfade,
             powerState: powerObserver.currentState
         )
 
@@ -168,22 +202,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupViewModelAndPopover(
         clipURL: URL?,
         recentClipURLs: [URL],
+        libraryFolderURL: URL?,
+        folderClipURLs: [URL],
         cols: Int,
         edgeThreshold: Float,
         ambientIntensity: Float,
+        ambientMode: AmbientMode,
+        renderTheme: RenderTheme,
+        crossfadeEnabled: Bool,
         powerState: PowerState
     ) {
         let vm = WallpaperViewModel(
             clipURL: clipURL,
             recentClipURLs: recentClipURLs,
+            libraryFolderURL: libraryFolderURL,
+            folderClipURLs: folderClipURLs,
             targetCols: cols,
             edgeThreshold: edgeThreshold,
             ambientIntensity: ambientIntensity,
+            ambientMode: ambientMode,
+            renderTheme: renderTheme,
+            crossfadeEnabled: crossfadeEnabled,
             powerState: powerState
         )
 
         vm.onSelectClip = { [weak self] url in
             self?.selectClip(url)
+        }
+        vm.onSelectFolder = { [weak self] folderURL in
+            self?.selectLibraryFolder(folderURL)
+        }
+        vm.onOpenGallery = { [weak self] in
+            self?.openGallery()
         }
         vm.onRemoveRecentClip = { [weak self] url in
             self?.removeRecentClip(url)
@@ -209,6 +259,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.settings.ambientIntensity = newIntensity
             AppSettingsStore.save(self.settings)
         }
+        vm.onAmbientModeChanged = { [weak self] newMode in
+            guard let self else { return }
+            self.renderer?.ambientMode = newMode
+            self.settings.ambientMode = newMode.rawValue
+            AppSettingsStore.save(self.settings)
+        }
+        vm.onRenderThemeChanged = { [weak self] newTheme in
+            guard let self else { return }
+            self.renderer?.renderTheme = newTheme
+            self.settings.renderTheme = newTheme.rawValue
+            AppSettingsStore.save(self.settings)
+        }
+        vm.onCrossfadeChanged = { [weak self] enabled in
+            guard let self else { return }
+            self.renderer?.crossfadeEnabled = enabled
+            self.settings.crossfadeEnabled = enabled
+            AppSettingsStore.save(self.settings)
+        }
         vm.onTogglePause = { [weak self] in
             guard let self, let renderer = self.renderer else { return }
             renderer.isManuallyPaused.toggle()
@@ -221,10 +289,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let popover = NSPopover()
         popover.behavior = .transient
-        let hosting = NSHostingController(rootView: MenuBarPopoverView(viewModel: vm))
+        let hosting = NSHostingController(rootView: MenuBarPopoverView(viewModel: vm, thumbnailCache: thumbnailCache))
         hosting.sizingOptions = .preferredContentSize
         popover.contentViewController = hosting
         self.popover = popover
+
+        self.galleryController = ClipGalleryWindowController(viewModel: vm, thumbnailCache: thumbnailCache)
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
@@ -260,6 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             loadAmbientProfile(for: resolvedURL)
         } else {
             ambientProfile = nil
+            viewModel?.ambientProfile = nil
             renderer.updateAmbientProfile(nil)
         }
     }
@@ -270,6 +341,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewModel?.recentClipURLs = settings.recentClipPaths.map { URL(fileURLWithPath: $0) }
     }
 
+    private func selectLibraryFolder(_ folderURL: URL) {
+        let resolved = folderURL.standardizedFileURL
+        let clips = ClipLibraryScanner.scanFolder(at: resolved)
+        settings.libraryFolderPath = resolved.path
+        AppSettingsStore.save(settings)
+
+        viewModel?.libraryFolderURL = resolved
+        viewModel?.folderClipURLs = clips
+        if viewModel?.clipURL == nil, let first = clips.first {
+            selectClip(first)
+        }
+    }
+
+    private func openGallery() {
+        popover?.performClose(nil)
+        if let folderURL = viewModel?.libraryFolderURL {
+            viewModel?.folderClipURLs = ClipLibraryScanner.scanFolder(at: folderURL)
+        }
+        galleryController?.show()
+    }
+
     private func loadAmbientProfile(for url: URL) {
         clipLoadGeneration &+= 1
         let generation = clipLoadGeneration
@@ -278,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await MainActor.run {
                 guard self.clipLoadGeneration == generation else { return }
                 self.ambientProfile = profile
+                self.viewModel?.ambientProfile = profile
                 self.renderer?.updateAmbientProfile(profile)
             }
         }

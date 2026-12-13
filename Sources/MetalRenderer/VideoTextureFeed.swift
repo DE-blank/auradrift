@@ -38,6 +38,10 @@ public enum RendererError: Error, CustomStringConvertible {
 public final class VideoTextureFeed {
     public private(set) var videoSize: CGSize = CGSize(width: 16, height: 9)
 
+    private let device: MTLDevice
+    private let sourceURL: URL
+    private let isStaticImage: Bool
+
     private var queuePlayer: AVQueuePlayer?
     private var playerLooper: AVPlayerLooper?
     private var outputsByItem: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
@@ -48,16 +52,128 @@ public final class VideoTextureFeed {
     private var activeMTLTexture: MTLTexture?
     private var frameCounter: UInt64 = 0
 
-    public init(url: URL, device: MTLDevice) throws {
+    private var videoDuration: Double = 0
+    private var openingTextures: [MTLTexture] = []
+    private var isLoadingOpeningFrames: Bool = false
+
+    /// Read-only access to the latest available texture for secondary Mirror-Warp renderers.
+    public var cachedTexture: MTLTexture? {
+        staticTexture ?? activeMTLTexture
+    }
+
+    /// Enables smooth crossfade blending near the end of a looping video clip.
+    public var crossfadeEnabled: Bool = false {
+        didSet {
+            if crossfadeEnabled {
+                preloadOpeningFramesIfNeeded()
+            }
+        }
+    }
+
+    public init(url: URL, device: MTLDevice, crossfadeEnabled: Bool = false) throws {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw RendererError.clipLoadFailed("File does not exist at \(url.path)")
         }
 
         let ext = url.pathExtension.lowercased()
-        if ["png", "jpg", "jpeg", "webp", "tiff", "heic"].contains(ext) {
+        let isImage = ["png", "jpg", "jpeg", "webp", "tiff", "heic"].contains(ext)
+        self.device = device
+        self.sourceURL = url
+        self.isStaticImage = isImage
+        self.crossfadeEnabled = crossfadeEnabled
+
+        if isImage {
             try loadStaticImage(url: url, device: device)
         } else {
             try loadVideoLoop(url: url, device: device)
+            if crossfadeEnabled {
+                preloadOpeningFramesIfNeeded()
+            }
+        }
+    }
+
+    /// Returns the opening-frame texture and blend alpha `[0, 1]` when crossfading near loop end.
+    public func crossfadeState() -> (texture: MTLTexture?, alpha: Float) {
+        guard crossfadeEnabled,
+              !isStaticImage,
+              !openingTextures.isEmpty,
+              videoDuration > 0,
+              let currentSeconds = queuePlayer?.currentTime().seconds,
+              currentSeconds.isFinite else {
+            return (nil, 0)
+        }
+        let sample = CrossfadeTiming.sample(
+            currentTime: currentSeconds,
+            duration: videoDuration,
+            crossfadeDuration: 0.75,
+            frameCount: openingTextures.count
+        )
+        guard sample.alpha > 0.001 else {
+            return (nil, 0)
+        }
+        return (openingTextures[sample.frameIndex], sample.alpha)
+    }
+
+    private func preloadOpeningFramesIfNeeded() {
+        guard !isStaticImage, openingTextures.isEmpty, !isLoadingOpeningFrames else {
+            return
+        }
+        isLoadingOpeningFrames = true
+        let assetURL = sourceURL
+        let mtlDevice = device
+
+        Task { [weak self] in
+            let asset = AVURLAsset(url: assetURL)
+            guard let durationTime = try? await asset.load(.duration),
+                  durationTime.isNumeric else {
+                await MainActor.run { [weak self] in
+                    self?.isLoadingOpeningFrames = false
+                }
+                return
+            }
+
+            let durationSeconds = durationTime.seconds
+            let crossfadeDuration = 0.75
+            guard durationSeconds >= crossfadeDuration * 2.5 else {
+                await MainActor.run { [weak self] in
+                    self?.videoDuration = durationSeconds
+                    self?.isLoadingOpeningFrames = false
+                }
+                return
+            }
+
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 640, height: 360)
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+
+            let frameCount = 10
+            let loader = MTKTextureLoader(device: mtlDevice)
+            let loaderOptions: [MTKTextureLoader.Option: Any] = [
+                .SRGB: false,
+                .origin: MTKTextureLoader.Origin.topLeft
+            ]
+
+            var extracted: [MTLTexture] = []
+            extracted.reserveCapacity(frameCount)
+
+            for idx in 0..<frameCount {
+                let t = crossfadeDuration * Double(idx) / Double(max(1, frameCount - 1))
+                let cmTime = CMTime(seconds: t, preferredTimescale: 600)
+                if let (cgImage, _) = try? await generator.image(at: cmTime),
+                   let tex = try? await loader.newTexture(cgImage: cgImage, options: loaderOptions) {
+                    extracted.append(tex)
+                }
+            }
+
+            let texturesSnapshot = extracted
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.videoDuration = durationSeconds
+                self.openingTextures = texturesSnapshot
+                self.isLoadingOpeningFrames = false
+            }
         }
     }
 

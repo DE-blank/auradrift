@@ -18,7 +18,10 @@ struct ASCIIUniforms {
     float ambientParticleRatio;
     uint32_t hasAmbient;
     float ambientIntensity;
-    float _padding;
+    float crossfadeAlpha;
+    uint32_t ambientMode;
+    uint32_t isLightTheme;
+    float2 _pad1;
 };
 
 struct VertexOut {
@@ -42,6 +45,20 @@ static inline float luma(float3 c) {
 
 static inline float3 sampleVideo(texture2d<float> tex, sampler s, float2 uv) {
     return tex.sample(s, clamp(uv, float2(0.0), float2(1.0))).rgb;
+}
+
+static inline float3 sampleBlendedVideo(
+    texture2d<float> videoTex,
+    texture2d<float> crossfadeTex,
+    sampler s,
+    float2 uv,
+    float alpha
+) {
+    float3 a = sampleVideo(videoTex, s, uv);
+    if (alpha <= 0.001) {
+        return a;
+    }
+    return mix(a, sampleVideo(crossfadeTex, s, uv), clamp(alpha, 0.0, 1.0));
 }
 
 static inline float hash21(float2 p) {
@@ -72,23 +89,99 @@ static inline float fbm(float2 p) {
     return v / 0.875;
 }
 
-static inline float3 sampleBlurredVideoEdge(texture2d<float> tex, sampler s, float2 uv, float spread) {
+static inline float3 sampleBlurredVideoEdge(
+    texture2d<float> tex,
+    texture2d<float> crossfadeTex,
+    sampler s,
+    float2 uv,
+    float spread,
+    float crossfadeAlpha
+) {
     float2 clamped = clamp(uv, float2(0.002), float2(0.998));
     float2 o = float2(spread, spread);
-    float3 c0 = sampleVideo(tex, s, clamped);
-    float3 c1 = sampleVideo(tex, s, clamped + float2(-o.x,  0.0));
-    float3 c2 = sampleVideo(tex, s, clamped + float2( o.x,  0.0));
-    float3 c3 = sampleVideo(tex, s, clamped + float2( 0.0, -o.y));
-    float3 c4 = sampleVideo(tex, s, clamped + float2( 0.0,  o.y));
+    float3 c0 = sampleBlendedVideo(tex, crossfadeTex, s, clamped, crossfadeAlpha);
+    float3 c1 = sampleBlendedVideo(tex, crossfadeTex, s, clamped + float2(-o.x,  0.0), crossfadeAlpha);
+    float3 c2 = sampleBlendedVideo(tex, crossfadeTex, s, clamped + float2( o.x,  0.0), crossfadeAlpha);
+    float3 c3 = sampleBlendedVideo(tex, crossfadeTex, s, clamped + float2( 0.0, -o.y), crossfadeAlpha);
+    float3 c4 = sampleBlendedVideo(tex, crossfadeTex, s, clamped + float2( 0.0,  o.y), crossfadeAlpha);
     return (c0 + c1 + c2 + c3 + c4) * 0.2;
+}
+
+static inline void computeMirrorWarpBorder(
+    float2 cellIdx,
+    float2 videoUV,
+    float distOutside,
+    float3 bgColor,
+    constant ASCIIUniforms& u,
+    texture2d<float> videoTex,
+    texture2d<float> crossfadeTex,
+    sampler mirrorSampler,
+    thread uint& outGlyphIndex,
+    thread float3& outColor,
+    thread float3& outCellBg,
+    thread float& outEnergy
+) {
+    float intensityScale = clamp(u.ambientIntensity, 0.0, 2.0);
+    if (intensityScale <= 0.001) {
+        outColor = bgColor;
+        outCellBg = bgColor;
+        outEnergy = 0.0;
+        outGlyphIndex = 0;
+        return;
+    }
+
+    float2 worldP = float2(cellIdx.x, cellIdx.y * 2.0) / 130.0;
+    float2 flowVec = u.ambientFlow * 0.65;
+    float2 p = worldP - flowVec * u.time * 0.35;
+    float2 warp = float2(
+        fbm(p + float2(0.0, u.time * 0.06)),
+        fbm(p + float2(5.2, 1.3) - u.time * 0.05)
+    );
+
+    float warpStrength = 0.075 * smoothstep(0.0, 0.12, distOutside);
+    float2 sampleUV = videoUV + (warp - 0.5) * warpStrength;
+    float spread = 0.025 + distOutside * 0.05;
+
+    float3 c0 = videoTex.sample(mirrorSampler, sampleUV).rgb;
+    float3 c1 = videoTex.sample(mirrorSampler, sampleUV + float2(-spread, 0.0)).rgb;
+    float3 c2 = videoTex.sample(mirrorSampler, sampleUV + float2( spread, 0.0)).rgb;
+    float3 c3 = videoTex.sample(mirrorSampler, sampleUV + float2(0.0, -spread)).rgb;
+    float3 c4 = videoTex.sample(mirrorSampler, sampleUV + float2(0.0,  spread)).rgb;
+    float3 blurred = (c0 + c1 + c2 + c3 + c4) * 0.2;
+
+    if (u.crossfadeAlpha > 0.001) {
+        float3 cf = crossfadeTex.sample(mirrorSampler, sampleUV).rgb;
+        blurred = mix(blurred, cf, clamp(u.crossfadeAlpha, 0.0, 1.0));
+    }
+
+    if (u.isLightTheme != 0u) {
+        float edgeBlend = smoothstep(0.0, 0.25, distOutside);
+        float fgGain = mix(1.05, 0.78 * intensityScale, edgeBlend);
+        float bgGain = mix(0.42, 0.28 * intensityScale, edgeBlend);
+        outColor = clamp(blurred * fgGain, 0.0, 1.0);
+        outCellBg = clamp(blurred * bgGain, 0.0, 1.0);
+        outEnergy = clamp(luma(outColor) * 1.15, 0.0, 1.0);
+    } else {
+        float damp = mix(0.85, 0.45 * intensityScale, smoothstep(0.0, 0.25, distOutside));
+        outCellBg = bgColor;
+        outColor = clamp(blurred * damp, 0.0, 1.0);
+        outEnergy = clamp(luma(outColor) * 1.15, 0.0, 1.0);
+    }
+
+    uint maxIdx = u.densityCount > 0 ? (u.densityCount - 1) : 0;
+    float dither = (hash21(cellIdx) - 0.5) * 1.15;
+    float scaled = clamp(outEnergy * float(maxIdx) + dither, 0.0, float(maxIdx));
+    outGlyphIndex = min(uint(scaled), maxIdx);
 }
 
 static inline void computeAmbientCell(
     float2 cellIdx,
+    float3 bgColor,
     constant ASCIIUniforms& u,
     float emberMask,
     thread uint& outGlyphIndex,
     thread float3& outColor,
+    thread float3& outCellBg,
     thread float& outEnergy
 ) {
     float2 worldP = float2(cellIdx.x, cellIdx.y * 2.0) / 130.0;
@@ -115,7 +208,8 @@ static inline void computeAmbientCell(
 
     float intensityScale = clamp(u.ambientIntensity, 0.0, 2.0);
     if (intensityScale <= 0.001) {
-        outColor = float3(0.0);
+        outColor = bgColor;
+        outCellBg = bgColor;
         outEnergy = 0.0;
         outGlyphIndex = 0;
         return;
@@ -126,8 +220,16 @@ static inline void computeAmbientCell(
 
     float3 mistColor = mix(u.ambientBaseColor.rgb * 1.1, u.ambientAccentColor.rgb, clamp(0.28 + mist * 0.55 + wisp * 0.35, 0.0, 1.0));
     float3 emberTint = mix(u.ambientAccentColor.rgb, float3(1.0), 0.25);
-    float3 color = clamp(mistColor * (0.15 + 0.95 * softEnvelope) + emberTint * (ember * 0.95 * intensityScale), 0.0, 1.0);
-    outColor = color * smoothstep(0.01, 0.16, totalEnergy);
+
+    if (u.isLightTheme != 0u) {
+        float3 color = clamp(mistColor * (0.28 + 1.05 * softEnvelope) + emberTint * (ember * 1.0 * intensityScale), 0.0, 1.0);
+        outColor = color * smoothstep(0.01, 0.16, totalEnergy);
+        outCellBg = outColor * 0.35;
+    } else {
+        float3 color = clamp(mistColor * (0.15 + 0.95 * softEnvelope) + emberTint * (ember * 0.95 * intensityScale), 0.0, 1.0);
+        outColor = color * smoothstep(0.01, 0.16, totalEnergy);
+        outCellBg = bgColor;
+    }
     outEnergy = totalEnergy;
 
     uint maxIdx = u.densityCount > 0 ? (u.densityCount - 1) : 0;
@@ -140,9 +242,11 @@ fragment float4 fragment_main(
     VertexOut in [[stage_in]],
     constant ASCIIUniforms& u [[buffer(0)]],
     texture2d<float> glyphAtlas [[texture(0)]],
-    texture2d<float> videoTex [[texture(1)]]
+    texture2d<float> videoTex [[texture(1)]],
+    texture2d<float> crossfadeTex [[texture(2)]]
 ) {
     constexpr sampler texSampler(address::clamp_to_edge, filter::linear);
+    constexpr sampler mirrorSampler(address::mirrored_repeat, filter::linear);
     constexpr sampler glyphSampler(address::clamp_to_edge, min_filter::linear, mag_filter::linear, mip_filter::linear);
 
     float2 gridPos = in.uv * u.gridSize;
@@ -150,8 +254,11 @@ fragment float4 fragment_main(
     float2 localUV = fract(gridPos);
     float2 cellCenterScreenUV = (cellIdx + 0.5) / u.gridSize;
 
+    float3 bgColor = float3(0.0);
+    float3 cellBg = bgColor;
+
     uint glyphIndex = 0;
-    float3 cellColor = float3(0.0);
+    float3 cellColor = bgColor;
 
     if (u.hasVideo == 0) {
         // Procedural ASCII star/rain wave fallback when no clip is loaded.
@@ -161,6 +268,9 @@ fragment float4 fragment_main(
         float intensity = clamp(wave * 0.25 + spark, 0.0, 1.0);
         glyphIndex = min(uint(intensity * float(u.densityCount - 1)), u.densityCount - 1);
         cellColor = mix(float3(0.08, 0.14, 0.22), float3(0.35, 0.85, 0.78), intensity);
+        if (u.isLightTheme != 0u) {
+            cellBg = cellColor * 0.32;
+        }
     } else {
         float2 videoUV = (cellCenterScreenUV - u.videoOffset) / max(u.videoScale, float2(0.0001));
         bool hasXBorder = (u.videoScale.x < 0.995);
@@ -169,39 +279,52 @@ fragment float4 fragment_main(
         uint maxIdx = u.densityCount > 0 ? (u.densityCount - 1) : 0;
         float cellSeed = hash21(cellIdx);
 
-        // Outside the aspect-fitted video rectangle -> continuous edge bleed + ambient mist.
+        // Outside the aspect-fitted video rectangle -> continuous edge bleed + ambient mode.
         if (videoUV.x < 0.0 || videoUV.x > 1.0 || videoUV.y < 0.0 || videoUV.y > 1.0) {
             float dxOut = max(0.0, max(-videoUV.x, videoUV.x - 1.0));
             float dyOut = max(0.0, max(-videoUV.y, videoUV.y - 1.0));
             float distOutside = length(float2(dxOut, dyOut));
             float signedDist = -distOutside;
 
-            float3 edgeRGB = sampleBlurredVideoEdge(videoTex, texSampler, videoUV, 0.025 + distOutside * 0.08);
-            float bleedWeight = exp(-distOutside * 7.5) * smoothstep(0.38, 0.0, distOutside);
-            float3 bleedRGB = edgeRGB * bleedWeight * 0.85;
-
-            if (u.hasAmbient != 0) {
-                uint ambientGlyph = 0;
-                float3 ambientColor = float3(0.0);
-                float ambientEnergy = 0.0;
-                float emberMask = smoothstep(0.0, 0.12, distOutside);
-                float mistWeight = smoothstep(0.12, -0.06, signedDist);
-                computeAmbientCell(cellIdx, u, emberMask, ambientGlyph, ambientColor, ambientEnergy);
-
-                cellColor = clamp(bleedRGB + ambientColor * mistWeight, 0.0, 1.0);
-                float combinedEnergy = clamp(max(ambientEnergy * mistWeight, luma(bleedRGB)), 0.0, 1.0);
-                float dither = (cellSeed - 0.5) * 1.15;
-                float scaled = clamp(combinedEnergy * float(maxIdx) + dither, 0.0, float(maxIdx));
-                glyphIndex = min(uint(scaled), maxIdx);
+            if (u.ambientMode == 1u) {
+                float mwEnergy = 0.0;
+                computeMirrorWarpBorder(cellIdx, videoUV, distOutside, bgColor, u, videoTex, crossfadeTex, mirrorSampler, glyphIndex, cellColor, cellBg, mwEnergy);
             } else {
-                if (bleedWeight < 0.005) {
-                    return float4(0.0, 0.0, 0.0, 1.0);
+                float3 edgeRGB = sampleBlurredVideoEdge(videoTex, crossfadeTex, texSampler, videoUV, 0.025 + distOutside * 0.08, u.crossfadeAlpha);
+                float bleedWeight = exp(-distOutside * 7.5) * smoothstep(0.38, 0.0, distOutside);
+                float bleedGain = (u.isLightTheme != 0u) ? 1.05 : 0.85;
+                float3 bleedRGB = edgeRGB * bleedWeight * bleedGain;
+
+                if (u.hasAmbient != 0) {
+                    uint ambientGlyph = 0;
+                    float3 ambientColor = float3(0.0);
+                    float3 ambientBg = bgColor;
+                    float ambientEnergy = 0.0;
+                    float emberMask = smoothstep(0.0, 0.12, distOutside);
+                    float mistWeight = smoothstep(0.12, -0.06, signedDist);
+                    computeAmbientCell(cellIdx, bgColor, u, emberMask, ambientGlyph, ambientColor, ambientBg, ambientEnergy);
+
+                    cellColor = clamp(bleedRGB + ambientColor * mistWeight, 0.0, 1.0);
+                    if (u.isLightTheme != 0u) {
+                        cellBg = clamp(bleedRGB * 0.40 + ambientBg * mistWeight, 0.0, 1.0);
+                    }
+                    float combinedEnergy = clamp(max(ambientEnergy * mistWeight, luma(bleedRGB)), 0.0, 1.0);
+                    float dither = (cellSeed - 0.5) * 1.15;
+                    float scaled = clamp(combinedEnergy * float(maxIdx) + dither, 0.0, float(maxIdx));
+                    glyphIndex = min(uint(scaled), maxIdx);
+                } else {
+                    if (bleedWeight < 0.005) {
+                        return float4(0.0, 0.0, 0.0, 1.0);
+                    }
+                    cellColor = bleedRGB;
+                    if (u.isLightTheme != 0u) {
+                        cellBg = bleedRGB * 0.40;
+                    }
+                    float bleedEnergy = clamp(luma(bleedRGB), 0.0, 1.0);
+                    float dither = (cellSeed - 0.5) * 1.15;
+                    float scaled = clamp(bleedEnergy * float(maxIdx) + dither, 0.0, float(maxIdx));
+                    glyphIndex = min(uint(scaled), maxIdx);
                 }
-                cellColor = bleedRGB;
-                float bleedEnergy = clamp(luma(bleedRGB), 0.0, 1.0);
-                float dither = (cellSeed - 0.5) * 1.15;
-                float scaled = clamp(bleedEnergy * float(maxIdx) + dither, 0.0, float(maxIdx));
-                glyphIndex = min(uint(scaled), maxIdx);
             }
         } else {
             // Feather only along axes that actually have letterbox/pillarbox borders.
@@ -214,16 +337,16 @@ fragment float4 fragment_main(
             float2 texelStep = 1.0 / max(float2(videoTex.get_width(), videoTex.get_height()), float2(1.0));
             float2 stepUV = max(1.0 / (u.gridSize * max(u.videoScale, float2(0.0001))), texelStep);
 
-            float tl = luma(sampleVideo(videoTex, texSampler, videoUV + float2(-stepUV.x, -stepUV.y)));
-            float tc = luma(sampleVideo(videoTex, texSampler, videoUV + float2(0.0,       -stepUV.y)));
-            float tr = luma(sampleVideo(videoTex, texSampler, videoUV + float2( stepUV.x, -stepUV.y)));
-            float ml = luma(sampleVideo(videoTex, texSampler, videoUV + float2(-stepUV.x,  0.0)));
-            float3 centerRGB = sampleVideo(videoTex, texSampler, videoUV);
+            float tl = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(-stepUV.x, -stepUV.y), u.crossfadeAlpha));
+            float tc = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(0.0,       -stepUV.y), u.crossfadeAlpha));
+            float tr = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2( stepUV.x, -stepUV.y), u.crossfadeAlpha));
+            float ml = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(-stepUV.x,  0.0),       u.crossfadeAlpha));
+            float3 centerRGB = sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV, u.crossfadeAlpha);
             float mc = luma(centerRGB);
-            float mr = luma(sampleVideo(videoTex, texSampler, videoUV + float2( stepUV.x,  0.0)));
-            float bl = luma(sampleVideo(videoTex, texSampler, videoUV + float2(-stepUV.x,  stepUV.y)));
-            float bc = luma(sampleVideo(videoTex, texSampler, videoUV + float2(0.0,        stepUV.y)));
-            float br = luma(sampleVideo(videoTex, texSampler, videoUV + float2( stepUV.x,  stepUV.y)));
+            float mr = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2( stepUV.x,  0.0),       u.crossfadeAlpha));
+            float bl = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(-stepUV.x,  stepUV.y), u.crossfadeAlpha));
+            float bc = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(0.0,        stepUV.y), u.crossfadeAlpha));
+            float br = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2( stepUV.x,  stepUV.y), u.crossfadeAlpha));
 
             // 3x3 Sobel gradient for sharp anime contours, fading gently near letterbox borders.
             float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
@@ -233,20 +356,34 @@ fragment float4 fragment_main(
 
             float boostedLuma = clamp(pow(max(mc, 0.0), 0.9) * u.contrastBoost, 0.0, 1.0);
 
-            float3 borderColor = float3(0.0);
+            float3 borderColor = bgColor;
+            float3 borderBg = bgColor;
             float borderEnergy = 0.0;
             if (signedDist < 0.14) {
-                float3 bleedRGB = sampleBlurredVideoEdge(videoTex, texSampler, videoUV, 0.025) * 0.85;
-                if (u.hasAmbient != 0) {
-                    uint ambientGlyph = 0;
-                    float3 ambientColor = float3(0.0);
-                    float ambientEnergy = 0.0;
-                    computeAmbientCell(cellIdx, u, 0.0, ambientGlyph, ambientColor, ambientEnergy);
-                    borderColor = clamp(bleedRGB + ambientColor * mistWeight, 0.0, 1.0);
-                    borderEnergy = clamp(max(ambientEnergy * mistWeight, luma(bleedRGB)), 0.0, 1.0);
+                if (u.ambientMode == 1u) {
+                    uint mwGlyph = 0;
+                    computeMirrorWarpBorder(cellIdx, videoUV, 0.0, bgColor, u, videoTex, crossfadeTex, mirrorSampler, mwGlyph, borderColor, borderBg, borderEnergy);
                 } else {
-                    borderColor = bleedRGB;
-                    borderEnergy = clamp(luma(bleedRGB), 0.0, 1.0);
+                    float bleedGain = (u.isLightTheme != 0u) ? 1.05 : 0.85;
+                    float3 bleedRGB = sampleBlurredVideoEdge(videoTex, crossfadeTex, texSampler, videoUV, 0.025, u.crossfadeAlpha) * bleedGain;
+                    if (u.hasAmbient != 0) {
+                        uint ambientGlyph = 0;
+                        float3 ambientColor = float3(0.0);
+                        float3 ambientBg = bgColor;
+                        float ambientEnergy = 0.0;
+                        computeAmbientCell(cellIdx, bgColor, u, 0.0, ambientGlyph, ambientColor, ambientBg, ambientEnergy);
+                        borderColor = clamp(bleedRGB + ambientColor * mistWeight, 0.0, 1.0);
+                        if (u.isLightTheme != 0u) {
+                            borderBg = clamp(bleedRGB * 0.40 + ambientBg * mistWeight, 0.0, 1.0);
+                        }
+                        borderEnergy = clamp(max(ambientEnergy * mistWeight, luma(bleedRGB)), 0.0, 1.0);
+                    } else {
+                        borderColor = bleedRGB;
+                        if (u.isLightTheme != 0u) {
+                            borderBg = bleedRGB * 0.40;
+                        }
+                        borderEnergy = clamp(luma(bleedRGB), 0.0, 1.0);
+                    }
                 }
             }
 
@@ -269,9 +406,31 @@ fragment float4 fragment_main(
                     contourOffset = 3;
                 }
                 glyphIndex = u.densityCount + contourOffset;
-                float edgeBoost = clamp(1.05 + edgeMag * 0.35, 1.0, 1.35);
-                float3 videoColor = clamp(centerRGB * edgeBoost, 0.0, 1.0);
+                if (u.isLightTheme != 0u) {
+                    float bgFactor = mix(0.22, 0.62, boostedLuma);
+                    float3 videoBg = clamp(centerRGB * bgFactor, 0.0, 0.80);
+                    float edgeBoost = clamp(1.12 + edgeMag * 0.35, 1.0, 1.45);
+                    float3 videoColor = clamp(centerRGB * edgeBoost, 0.0, 1.0);
+                    cellColor = mix(borderColor, videoColor, videoWeight);
+                    cellBg = mix(borderBg, videoBg * 0.65, videoWeight);
+                } else {
+                    float edgeBoost = clamp(1.05 + edgeMag * 0.35, 1.0, 1.35);
+                    float3 videoColor = clamp(centerRGB * edgeBoost, 0.0, 1.0);
+                    cellColor = mix(borderColor, videoColor, videoWeight);
+                }
+            } else if (u.isLightTheme != 0u) {
+                if (videoWeight >= 0.999 && boostedLuma < 0.02) {
+                    return float4(0.0, 0.0, 0.0, 1.0);
+                }
+                float bgFactor = mix(0.22, 0.62, boostedLuma);
+                float3 videoBg = clamp(centerRGB * bgFactor, 0.0, 0.80);
+                float3 videoColor = clamp(centerRGB * 1.18, 0.0, 1.0);
                 cellColor = mix(borderColor, videoColor, videoWeight);
+                cellBg = mix(borderBg, videoBg, videoWeight);
+                float finalEnergy = mix(borderEnergy, boostedLuma, videoWeight);
+                float dither = (cellSeed - 0.5) * (1.15 * (1.0 - videoWeight));
+                float scaled = clamp(finalEnergy * float(maxIdx) + dither, 0.0, float(maxIdx));
+                glyphIndex = min(uint(round(scaled)), maxIdx);
             } else {
                 // Suppress very dark noise floor deep inside the video, while keeping
                 // the border feather zone continuous into the ambient mist.
@@ -297,5 +456,5 @@ fragment float4 fragment_main(
     float insetV = clamp(localUV.y, 0.01, 0.99);
 
     float glyphAlpha = glyphAtlas.sample(glyphSampler, float2(insetU, insetV)).r;
-    return float4(cellColor * glyphAlpha, 1.0);
+    return float4(mix(cellBg, cellColor, glyphAlpha), 1.0);
 }

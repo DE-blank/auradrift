@@ -33,15 +33,17 @@ struct MetalRendererTests {
 
     @Test
     func uniformsStrideMatchesMetalAlignment() {
-        #expect(MemoryLayout<ASCIIUniforms>.stride == 112)
-        #expect(MemoryLayout<ASCIIUniforms>.size == 112)
+        #expect(MemoryLayout<ASCIIUniforms>.stride == 128)
+        #expect(MemoryLayout<ASCIIUniforms>.size == 128)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientFlow) == 56)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientBaseColor) == 64)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientAccentColor) == 80)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientParticleRatio) == 96)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.hasAmbient) == 100)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientIntensity) == 104)
-        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \._padding) == 108)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.crossfadeAlpha) == 108)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientMode) == 112)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.isLightTheme) == 116)
     }
 
     @Test
@@ -77,6 +79,9 @@ struct MetalRendererTests {
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.densityCount) == 88)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.edgeDirection) == 92)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.ambientIntensity) == 96)
+        #expect(MemoryLayout<AmbientUniforms>.offset(of: \.ambientMode) == 100)
+        #expect(MemoryLayout<AmbientUniforms>.offset(of: \.hasVideo) == 104)
+        #expect(MemoryLayout<AmbientUniforms>.offset(of: \.isLightTheme) == 108)
     }
 
     @Test
@@ -224,5 +229,89 @@ struct MetalRendererTests {
                 targetWidth: 20
             ) == 16
         )
+    }
+
+    @Test
+    func ambientModeAutoResolvesByLuminance() {
+        let darkProfile = AmbientProfile(
+            baseColor: .black,
+            accents: [],
+            edges: EdgeProfileSet(
+                top: EdgeProfile(color: .black, luminance: 0, variance: 0),
+                bottom: EdgeProfile(color: .black, luminance: 0, variance: 0),
+                left: EdgeProfile(color: .black, luminance: 0, variance: 0),
+                right: EdgeProfile(color: .black, luminance: 0, variance: 0)
+            ),
+            flow: .zero,
+            particleRatio: 0,
+            meanLuminance: 0.08
+        )
+        let brightProfile = AmbientProfile(
+            baseColor: .white,
+            accents: [],
+            edges: darkProfile.edges,
+            flow: .zero,
+            particleRatio: 0,
+            meanLuminance: 0.55
+        )
+
+        #expect(AmbientMode.resolve(preferred: .auto, profile: nil) == .nebula)
+        #expect(AmbientMode.resolve(preferred: .auto, profile: darkProfile) == .nebula)
+        #expect(AmbientMode.resolve(preferred: .auto, profile: brightProfile) == .mirrorWarp)
+        #expect(AmbientMode.resolve(preferred: .nebula, profile: brightProfile) == .nebula)
+        #expect(AmbientMode.resolve(preferred: .mirrorWarp, profile: darkProfile) == .mirrorWarp)
+    }
+
+    @Test
+    func crossfadeTimingComputesSmoothFadeWindow() {
+        // Before crossfade window -> alpha 0
+        let early = CrossfadeTiming.sample(currentTime: 2.0, duration: 5.0, crossfadeDuration: 0.75, frameCount: 10)
+        #expect(early.alpha == 0)
+
+        // Midpoint of crossfade window -> alpha ~0.5, middle opening frame
+        let mid = CrossfadeTiming.sample(currentTime: 4.625, duration: 5.0, crossfadeDuration: 0.75, frameCount: 10)
+        #expect(abs(mid.alpha - 0.5) < 0.001)
+        #expect(mid.frameIndex >= 4 && mid.frameIndex <= 5)
+
+        // End of clip -> alpha 1.0, last opening frame
+        let end = CrossfadeTiming.sample(currentTime: 5.0, duration: 5.0, crossfadeDuration: 0.75, frameCount: 10)
+        #expect(abs(end.alpha - 1.0) < 0.001)
+        #expect(end.frameIndex == 9)
+
+        // Very short clip (< 2.5 * crossfadeDuration) -> disabled
+        let tooShort = CrossfadeTiming.sample(currentTime: 1.4, duration: 1.5, crossfadeDuration: 0.75, frameCount: 10)
+        #expect(tooShort.alpha == 0)
+    }
+
+    @Test
+    func renderThemeAutoResolvesByLuminance() {
+        let edges = EdgeProfileSet(
+            top: EdgeProfile(color: .black, luminance: 0, variance: 0),
+            bottom: EdgeProfile(color: .black, luminance: 0, variance: 0),
+            left: EdgeProfile(color: .black, luminance: 0, variance: 0),
+            right: EdgeProfile(color: .black, luminance: 0, variance: 0)
+        )
+        let darkProfile = AmbientProfile(
+            baseColor: .black,
+            accents: [],
+            edges: edges,
+            flow: .zero,
+            particleRatio: 0,
+            meanLuminance: 0.12
+        )
+        let brightProfile = AmbientProfile(
+            baseColor: .white,
+            accents: [],
+            edges: edges,
+            flow: .zero,
+            particleRatio: 0,
+            meanLuminance: 0.65
+        )
+
+        #expect(RenderTheme.resolve(preferred: .auto, profile: nil) == .dark)
+        #expect(RenderTheme.resolve(preferred: .auto, profile: darkProfile) == .dark)
+        #expect(RenderTheme.resolve(preferred: .auto, profile: brightProfile) == .light)
+        #expect(RenderTheme.resolve(preferred: .dark, profile: brightProfile) == .dark)
+        #expect(RenderTheme.resolve(preferred: .light, profile: darkProfile) == .light)
     }
 }

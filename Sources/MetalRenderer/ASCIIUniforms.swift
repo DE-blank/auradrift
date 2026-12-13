@@ -7,7 +7,7 @@ import ClipAnalysis
 ///
 /// Layout assumptions (identical in Swift and MSL): `float4`/`SIMD4<Float>` = 16 B
 /// aligned to 16 B, `float2`/`SIMD2<Float>` = 8 B aligned to 8 B, `Float` = 4 B,
-/// `UInt32` = 4 B. Total size == stride == 112.
+/// `UInt32` = 4 B. Total size == stride == 128.
 public struct ASCIIUniforms {
     public var viewportSize: SIMD2<Float>
     public var gridSize: SIMD2<Float>
@@ -25,7 +25,10 @@ public struct ASCIIUniforms {
     public var ambientParticleRatio: Float
     public var hasAmbient: UInt32
     public var ambientIntensity: Float = 1.0
-    public var _padding: Float = 0.0
+    public var crossfadeAlpha: Float = 0.0
+    public var ambientMode: UInt32 = 0
+    public var isLightTheme: UInt32 = 0
+    public var _pad1: SIMD2<Float> = .zero
 
     public init(
         viewportSize: SIMD2<Float>,
@@ -39,7 +42,10 @@ public struct ASCIIUniforms {
         contrastBoost: Float,
         time: Float,
         ambientProfile: AmbientProfile? = nil,
-        ambientIntensity: Float = 1.0
+        ambientIntensity: Float = 1.0,
+        crossfadeAlpha: Float = 0.0,
+        ambientMode: ResolvedAmbientMode = .nebula,
+        theme: ResolvedRenderTheme = .dark
     ) {
         self.viewportSize = viewportSize
         self.gridSize = gridSize
@@ -52,6 +58,9 @@ public struct ASCIIUniforms {
         self.contrastBoost = contrastBoost
         self.time = time
         self.ambientIntensity = ambientIntensity
+        self.crossfadeAlpha = crossfadeAlpha
+        self.ambientMode = ambientMode.rawValue
+        self.isLightTheme = theme.rawValue
 
         if let profile = ambientProfile {
             let base = profile.baseColor

@@ -37,6 +37,20 @@ public final class MultiDisplayRenderer {
         didSet { applyTunables() }
     }
 
+    public var ambientMode: AmbientMode = .auto {
+        didSet { applyTunables() }
+    }
+
+    public var renderTheme: RenderTheme = .auto {
+        didSet { applyTunables() }
+    }
+
+    public var crossfadeEnabled: Bool = false {
+        didSet {
+            videoFeed?.crossfadeEnabled = crossfadeEnabled
+        }
+    }
+
     public var targetFPS: Int {
         didSet {
             let clamped = max(1, targetFPS)
@@ -119,6 +133,12 @@ public final class MultiDisplayRenderer {
             if renderer.ambientIntensity != ambientIntensity {
                 renderer.ambientIntensity = ambientIntensity
             }
+            if renderer.ambientMode != ambientMode {
+                renderer.ambientMode = ambientMode
+            }
+            if renderer.renderTheme != renderTheme {
+                renderer.renderTheme = renderTheme
+            }
             if renderer.targetFPS != fps {
                 renderer.targetFPS = fps
             }
@@ -147,13 +167,13 @@ public final class MultiDisplayRenderer {
         videoFeed?.pause()
         let nextFeed: VideoTextureFeed?
         if let url {
-            nextFeed = try VideoTextureFeed(url: url, device: context.device)
+            nextFeed = try VideoTextureFeed(url: url, device: context.device, crossfadeEnabled: crossfadeEnabled)
         } else {
             nextFeed = nil
         }
         self.videoFeed = nextFeed
 
-        for renderer in renderers.values where renderer.role == .main {
+        for renderer in renderers.values {
             renderer.updateVideoFeed(nextFeed)
         }
     }
@@ -219,7 +239,7 @@ public final class MultiDisplayRenderer {
                 screen: screen,
                 role: role,
                 context: context,
-                videoFeed: role == .main ? videoFeed : nil,
+                videoFeed: videoFeed,
                 targetCols: cols,
                 targetFPS: max(12, targetFPS),
                 edgeThreshold: edgeThreshold,
@@ -231,6 +251,8 @@ public final class MultiDisplayRenderer {
             )
             renderer.ambientProfile = profile
             renderer.ambientIntensity = ambientIntensity
+            renderer.ambientMode = ambientMode
+            renderer.renderTheme = renderTheme
             if role == .ambient {
                 renderer.inheritedDirection = node.relativePosition?.direction
             }

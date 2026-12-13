@@ -60,6 +60,18 @@ public final class ScreenRenderer: NSObject {
         }
     }
 
+    public var ambientMode: AmbientMode = .auto {
+        didSet {
+            if ambientMode != oldValue { renderSingleFrame() }
+        }
+    }
+
+    public var renderTheme: RenderTheme = .auto {
+        didSet {
+            if renderTheme != oldValue { renderSingleFrame() }
+        }
+    }
+
     /// Used by `.ambient` for the flow field and by `.main` for Ultrawide/9:16 border fill.
     public var ambientProfile: AmbientProfile? {
         didSet {
@@ -132,7 +144,9 @@ public final class ScreenRenderer: NSObject {
     public func stop() {
         displayLink?.invalidate()
         displayLink = nil
-        videoFeed?.pause()
+        if role == .main {
+            videoFeed?.pause()
+        }
         wallpaperWindow?.close()
         wallpaperWindow = nil
     }
@@ -144,7 +158,9 @@ public final class ScreenRenderer: NSObject {
     }
 
     public func updateVideoFeed(_ newFeed: VideoTextureFeed?) {
-        videoFeed?.pause()
+        if role == .main {
+            videoFeed?.pause()
+        }
         self.videoFeed = newFeed
         updatePlaybackState()
         renderSingleFrame()
@@ -161,13 +177,13 @@ public final class ScreenRenderer: NSObject {
         if powerDecision.shouldStopDisplayLink {
             displayLink?.invalidate()
             displayLink = nil
-            videoFeed?.pause()
+            if role == .main { videoFeed?.pause() }
             return
         }
 
         if isManuallyPaused || isOccluded || powerDecision.isStaticFrame || powerDecision.framesPerSecond <= 0 {
             displayLink?.isPaused = true
-            videoFeed?.pause()
+            if role == .main { videoFeed?.pause() }
             return
         }
 
@@ -181,7 +197,7 @@ public final class ScreenRenderer: NSObject {
 
         applyFrameRateRange()
         displayLink?.isPaused = false
-        videoFeed?.play()
+        if role == .main { videoFeed?.play() }
 
         if wasStopped {
             renderSingleFrame()
@@ -237,6 +253,9 @@ public final class ScreenRenderer: NSObject {
     private func renderMainFrame(encoder: MTLRenderCommandEncoder, viewportSize: SIMD2<Float>, framing: ASCIIFraming) {
         let videoTex = videoFeed?.currentTexture()
         let hasVideo = (videoTex != nil)
+        let (cfTex, cfAlpha) = videoFeed?.crossfadeState() ?? (nil, 0)
+        let resolvedMode = AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile)
+        let resolvedTheme = RenderTheme.resolve(preferred: renderTheme, profile: ambientProfile)
 
         var uniforms = ASCIIUniforms(
             viewportSize: viewportSize,
@@ -250,13 +269,17 @@ public final class ScreenRenderer: NSObject {
             contrastBoost: contrastBoost,
             time: Float(CACurrentMediaTime() - startTime),
             ambientProfile: ambientProfile,
-            ambientIntensity: ambientIntensity
+            ambientIntensity: ambientIntensity,
+            crossfadeAlpha: cfAlpha,
+            ambientMode: resolvedMode,
+            theme: resolvedTheme
         )
 
         encoder.setRenderPipelineState(context.mainPipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ASCIIUniforms>.stride, index: 0)
         encoder.setFragmentTexture(context.glyphAtlas.texture, index: 0)
         encoder.setFragmentTexture(videoTex ?? context.fallbackTexture, index: 1)
+        encoder.setFragmentTexture(cfTex ?? context.fallbackTexture, index: 2)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 
@@ -269,6 +292,10 @@ public final class ScreenRenderer: NSObject {
             inheritedEdge = nil
         }
 
+        let videoTex = videoFeed?.cachedTexture
+        let resolvedMode = AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile)
+        let resolvedTheme = RenderTheme.resolve(preferred: renderTheme, profile: ambientProfile)
+
         var uniforms = AmbientUniforms(
             gridSize: SIMD2<Float>(Float(framing.cols), Float(framing.rows)),
             profile: ambientProfile,
@@ -277,12 +304,16 @@ public final class ScreenRenderer: NSObject {
             time: Float(CACurrentMediaTime() - startTime),
             glyphCount: context.glyphAtlas.glyphCount,
             densityCount: context.glyphAtlas.densityCount,
-            ambientIntensity: ambientIntensity
+            ambientIntensity: ambientIntensity,
+            ambientMode: resolvedMode,
+            hasVideo: videoTex != nil,
+            theme: resolvedTheme
         )
 
         encoder.setRenderPipelineState(context.ambientPipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<AmbientUniforms>.stride, index: 0)
         encoder.setFragmentTexture(context.glyphAtlas.texture, index: 0)
+        encoder.setFragmentTexture(videoTex ?? context.fallbackTexture, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 }
