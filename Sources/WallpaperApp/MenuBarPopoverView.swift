@@ -248,7 +248,7 @@ struct MenuBarPopoverView: View {
     private var headerSection: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Wallpaper")
+                Text("Auradrift")
                     .font(.headline)
                 HStack(spacing: 5) {
                     Circle()

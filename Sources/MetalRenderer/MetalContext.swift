@@ -28,7 +28,7 @@ public final class MetalContext {
     /// Resolves a shader file across a `.app` bundle's `Contents/Resources/` first,
     /// then `Bundle.main`, and finally SwiftPM's `Bundle.module`.
     private static func shaderURL(forResource name: String, withExtension ext: String) -> URL? {
-        if let resourceBundleURL = Bundle.main.resourceURL?.appendingPathComponent("brunoswallpaper_MetalRenderer.bundle"),
+        if let resourceBundleURL = Bundle.main.resourceURL?.appendingPathComponent("auradrift_MetalRenderer.bundle"),
            let bundle = Bundle(url: resourceBundleURL),
            let url = bundle.url(forResource: name, withExtension: ext) {
             return url

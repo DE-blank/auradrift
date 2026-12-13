@@ -52,7 +52,7 @@ public final class UserDefaultsMainOverrideStore: MainOverrideStore, @unchecked 
 
     public init(
         defaults: UserDefaults = .standard,
-        storageKey: String = "brunoswallpaper.mainDisplayOverrides"
+        storageKey: String = "auradrift.mainDisplayOverrides"
     ) {
         self.defaults = defaults
         self.storageKey = storageKey

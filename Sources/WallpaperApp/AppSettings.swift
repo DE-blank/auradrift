@@ -67,7 +67,7 @@ struct AppSettings: Codable, Equatable {
 }
 
 enum AppSettingsStore {
-    private static let storageKey = "brunoswallpaper.appSettings"
+    private static let storageKey = "auradrift.appSettings"
 
     static func load(defaults: UserDefaults = .standard) -> AppSettings {
         guard let data = defaults.data(forKey: storageKey),

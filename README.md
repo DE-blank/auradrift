@@ -1,4 +1,4 @@
-# BrunosWallpaper
+# Auradrift
 
 A native macOS live wallpaper engine built with Metal and SwiftUI. It renders looping video or still images as real-time ASCII art on your main display and seamlessly extends the scene onto secondary displays with procedural ambient shaders.
 
@@ -26,16 +26,16 @@ A native macOS live wallpaper engine built with Metal and SwiftUI. It renders lo
 Clone the repository and build a standalone `.app` bundle:
 
 ```zsh
-git clone https://github.com/DE-blank/brunoswallpaper.git
-cd brunoswallpaper
+git clone https://github.com/DE-blank/auradrift.git
+cd auradrift
 ./scripts/build-app.sh
 ```
 
-This creates an ad-hoc signed bundle at `dist/BrunosWallpaper.app`. You can open it directly, move it to `/Applications`, or build and install in one step:
+This creates an ad-hoc signed bundle at `dist/Auradrift.app`. You can open it directly, move it to `/Applications`, or build and install in one step:
 
 ```zsh
 ./scripts/build-app.sh --install
-open /Applications/BrunosWallpaper.app
+open /Applications/Auradrift.app
 ```
 
 > **Note:** `scripts/build-app.sh` uses ad-hoc code signing (`codesign --sign -`). If you share the compiled `.app` with another Mac, Gatekeeper may warn on first launch unless it is signed with an Apple Developer ID or opened via **Right-Click -> Open**.
@@ -60,7 +60,7 @@ Available flags:
 
 ## Usage
 
-1. Launch **BrunosWallpaper** and click the menu-bar icon in the top-right status bar.
+1. Launch **Auradrift** and click the menu-bar icon in the top-right status bar.
 2. **Choose Media:** Open **Gallery…** to pick or drop individual clips, or set a watched folder via **Folder…** (or drag a file/folder directly onto the popover). Recently used clips appear as clickable rows with thumbnails.
 3. **Select Main Display:** In the display map under **Displays (click to set main)**, click any connected monitor to make it the main ASCII display. Secondary monitors automatically show the ambient extension.
 4. **Tune the Look:**
@@ -70,7 +70,7 @@ Available flags:
    - **Appearance (Light / Dark):** `Auto`, `Dark`, or `Light`.
    - **Ambient Mode:** `Auto`, `Nebula`, or `Mirror-Warp`.
    - **Smooth Loop Crossfade:** Blends clip loop boundaries.
-5. Settings are saved automatically in `UserDefaults` (`brunoswallpaper.appSettings`) and restored on launch.
+5. Settings are saved automatically in `UserDefaults` (`auradrift.appSettings`) and restored on launch.
 
 ## Architecture & Tests
 

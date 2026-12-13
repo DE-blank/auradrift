@@ -270,7 +270,7 @@ struct DisplayTopologyTests {
 
     @Test
     func userDefaultsMainOverrideStorePersistsAcrossInstances() throws {
-        let suiteName = "brunoswallpaper.tests.\(UUID().uuidString)"
+        let suiteName = "auradrift.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

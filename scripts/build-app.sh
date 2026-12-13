@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="${0:A:h}"
 REPO_ROOT="${SCRIPT_DIR:h}"
 SCRATCH_PATH="/tmp/wallpaper-build-release"
-APP_NAME="BrunosWallpaper"
+APP_NAME="Auradrift"
 APP_DIR="${REPO_ROOT}/dist/${APP_NAME}.app"
 CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
@@ -25,7 +25,7 @@ BIN_DIR="$(TMPDIR=/tmp CLANG_MODULE_CACHE_PATH=/tmp/clang-cache swift build -c r
   --show-bin-path)"
 
 BINARY_PATH="${BIN_DIR}/WallpaperApp"
-BUNDLE_PATH="${BIN_DIR}/brunoswallpaper_MetalRenderer.bundle"
+BUNDLE_PATH="${BIN_DIR}/auradrift_MetalRenderer.bundle"
 
 if [[ ! -x "$BINARY_PATH" ]]; then
   echo "Error: built binary not found at $BINARY_PATH" >&2
@@ -42,7 +42,7 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$BINARY_PATH" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
-cp -R "$BUNDLE_PATH" "${RESOURCES_DIR}/brunoswallpaper_MetalRenderer.bundle"
+cp -R "$BUNDLE_PATH" "${RESOURCES_DIR}/auradrift_MetalRenderer.bundle"
 
 cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,13 +50,13 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>BrunosWallpaper</string>
+	<string>Auradrift</string>
 	<key>CFBundleDisplayName</key>
-	<string>BrunosWallpaper</string>
+	<string>Auradrift</string>
 	<key>CFBundleIdentifier</key>
-	<string>de.bruno.wallpaper</string>
+	<string>dev.blankde.auradrift</string>
 	<key>CFBundleExecutable</key>
-	<string>BrunosWallpaper</string>
+	<string>Auradrift</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

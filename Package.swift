@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "brunoswallpaper",
+    name: "auradrift",
     platforms: [
         .macOS(.v14)
     ],

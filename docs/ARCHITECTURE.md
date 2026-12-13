@@ -21,7 +21,7 @@ Schlanke native macOS-Menüleisten-App (**Swift + AppKit + Metal + AVFoundation*
 Entkoppelte Module (Start im pragmatischen Swift-5-Language-Mode für reibungslose AppKit/Metal/AVFoundation-Integration, reine Logik-Module sauber `Sendable` und headless testbar):
 
 ```text
-brunoswallpaper/
+auradrift/
 ├── Package.swift
 ├── docs/
 │   ├── ARCHITECTURE.md          # Systemdesign & Datenfluss (diese Datei)
