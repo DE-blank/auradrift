@@ -2,6 +2,7 @@ import Foundation
 
 import ClipAnalysis
 import MetalRenderer
+import PowerGuard
 
 /// Persisted user preferences restored on launch unless overridden by CLI flags.
 struct AppSettings: Codable, Equatable {
@@ -17,6 +18,8 @@ struct AppSettings: Codable, Equatable {
     var hueShiftDegrees: Float = 0.0
     var customBaseColorRGB: [Float]? = nil
     var customAccentColorRGB: [Float]? = nil
+    var lockScreenMode: String = LockScreenMode.off.rawValue
+    var savedOriginalWallpaperPaths: [String: String] = [:]
 
     init(
         lastClipPath: String? = nil,
@@ -30,7 +33,9 @@ struct AppSettings: Codable, Equatable {
         crossfadeEnabled: Bool = false,
         hueShiftDegrees: Float = 0.0,
         customBaseColorRGB: [Float]? = nil,
-        customAccentColorRGB: [Float]? = nil
+        customAccentColorRGB: [Float]? = nil,
+        lockScreenMode: String = LockScreenMode.off.rawValue,
+        savedOriginalWallpaperPaths: [String: String] = [:]
     ) {
         self.lastClipPath = lastClipPath
         self.libraryFolderPath = libraryFolderPath
@@ -44,6 +49,8 @@ struct AppSettings: Codable, Equatable {
         self.hueShiftDegrees = hueShiftDegrees
         self.customBaseColorRGB = customBaseColorRGB
         self.customAccentColorRGB = customAccentColorRGB
+        self.lockScreenMode = lockScreenMode
+        self.savedOriginalWallpaperPaths = savedOriginalWallpaperPaths
     }
 
     init(from decoder: Decoder) throws {
@@ -60,6 +67,8 @@ struct AppSettings: Codable, Equatable {
         self.hueShiftDegrees = try container.decodeIfPresent(Float.self, forKey: .hueShiftDegrees) ?? 0.0
         self.customBaseColorRGB = try container.decodeIfPresent([Float].self, forKey: .customBaseColorRGB)
         self.customAccentColorRGB = try container.decodeIfPresent([Float].self, forKey: .customAccentColorRGB)
+        self.lockScreenMode = try container.decodeIfPresent(String.self, forKey: .lockScreenMode) ?? LockScreenMode.off.rawValue
+        self.savedOriginalWallpaperPaths = try container.decodeIfPresent([String: String].self, forKey: .savedOriginalWallpaperPaths) ?? [:]
     }
 
     var colorAdjustment: ColorAdjustment {

@@ -30,13 +30,17 @@ auradrift/
 ├── Sources/
 │   ├── DisplayTopology/         # Monitor-Erkennung, Main-Heuristik, globales Koordinatensystem
 │   ├── ClipAnalysis/            # Generischer ClipAnalyzer -> AmbientProfile (Farben, Flow, Kanten)
-│   ├── MetalRenderer/           # AVFoundation Zero-Copy-Player, Glyph-Atlas, Desktop-Windows, Shaders.metal
-│   ├── PowerGuard/              # Occlusion-Observer, Akku/AC-FPS-Regelung, DisplayLink-Scheduler
-│   └── WallpaperApp/            # Schlanke macOS Menu-Bar-App (LSUIElement, Drag & Drop, Dichte-Slider)
+│   ├── MetalRenderer/           # AVFoundation Zero-Copy-Player, Glyph-Atlas, Offscreen-Snapshots, Shaders.metal
+│   ├── PowerGuard/              # Occlusion-Observer, Akku/AC-FPS-Regelung, LockScreenPowerPolicy
+│   ├── LockScreenSupport/       # Shared IPC-Store (/Users/Shared/Auradrift/lockscreen/), Clip-/Snapshot-Staging
+│   ├── AuradriftSaver/          # Natives ScreenSaverView-Bundle (MH_BUNDLE) für Live/Static Lock Screen
+│   └── WallpaperApp/            # Schlanke macOS Menu-Bar-App (LSUIElement, Popover, Lock-Screen-Sync & Installer)
 └── Tests/
     ├── DisplayTopologyTests/    # Virtuelle 1–3-Monitor-Layouts, 4 Formate, Hotplug-Debouncing
     ├── ClipAnalysisTests/       # AmbientProfile-Extraktion (Farben, Flow-Richtung, Kantenprofile)
-    └── PowerGuardTests/         # Deterministische FPS-State-Machine für Akku/Vollbild/Sleep
+    ├── PowerGuardTests/         # Deterministische FPS-State-Machine & LockScreenPowerPolicy
+    ├── MetalRendererTests/      # Shader-Alignment, Framing, ColorAdjustment & Offscreen-PNG-Snapshots
+    └── LockScreenSupportTests/  # LockScreenState JSON-Roundtrip, Clip-Staging & Snapshot-Pruning
 ```
 
 ---
@@ -99,6 +103,14 @@ flowchart LR
   * macOS-Stromsparmodus (*Low Power Mode*): **0 FPS** (statisches Frame)
   * Monitor verdeckt / Vollbild-App: **0 FPS** (nur auf diesem Monitor)
   * Display-Sleep / Lockscreen: **DisplayLink gestoppt (0 Wakeups/s)**
+
+### 4.5 Hybrid Lock Screen (`LockScreenSupport` & `AuradriftSaver`)
+* **Eingebettetes `.saver`-Bundle + 1-Klick-Installer:** `scripts/build-app.sh` kompiliert `AuradriftSaver` zusätzlich als `Mach-O 64-bit bundle` (`Auradrift.saver`) und bettet es in `Auradrift.app/Contents/Resources/` ein. `ScreenSaverInstaller` installiert/aktualisiert es per Knopfdruck nach `~/Library/Screen Savers/Auradrift.saver`.
+* **Sandbox-sicherer Shared IPC Store (`/Users/Shared/Auradrift/lockscreen/`):** Da macOS' `legacyScreenSaver.appex` unter einer restriktiven Sandbox läuft, spiegelt `LockScreenSharedStore` die aktuelle `state.json`, den aktiven Clip (bevorzugt via Hardlink ohne doppelten Speicherverbrauch) und vorgerenderte Display-Snapshots (`OffscreenSnapshotRenderer`) außerhalb geschützter Benutzerordner.
+* **Kombination aus Option 1 (Statischer Fallback) & Option 2 (Live-Saver):**
+  * **Statischer Wallpaper-Sync (`LockScreenWallpaperSync`):** Sichert beim Aktivieren die bisherigen macOS-Wallpaper (und stellt sie bei `Off` wieder her), rendert pro Display hochauflösende ASCII-/Ambient-PNGs und setzt sie via `NSWorkspace.setDesktopImageURL` (Ambient zuerst, Main zuletzt, damit macOS' globaler Lock-Screen-Fallback das Main-Motiv zeigt).
+  * **Live-Bildschirmschoner (`AuradriftScreenSaverView`):** Nutzt denselben `ASCIIFrameEncoder` und `SaverVideoFeedRegistry`, ordnet Displays unter ViewBridge zuverlässig über die View-Größe (`pointWidth`/`pointHeight`) zu, treibt Live-Frames über einen expliziten `RunLoop.main`-`Timer` und schaltet über `LockScreenPowerPolicy` je nach Modus (**Off**, **Static**, **AC Live**, **Live**) zwischen Live-Animation (AC 20 fps / Akku 12 fps) und statischem PNG-Fallback (Akku bei *AC Live* bzw. Low Power Mode) um.
+* **Instant Live Lock:** Der Button **Lock Live** im Popover (bzw. eine macOS *Aktive Ecke → Bildschirmschoner starten* zusammen mit *Passwort erforderlich: Sofort*) startet `ScreenSaverEngine.app` direkt in `0 s` animiert, während `Cmd+Ctrl+Q` und die Touch-ID-Sperrtaste systembedingt zunächst den statischen Lock-Screen-Snapshot anzeigen.
 
 ---
 

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Color statistics of a single screen edge band.
-public struct EdgeProfile: Sendable, Equatable {
+public struct EdgeProfile: Sendable, Equatable, Codable {
     public let color: RGBColor
     public let luminance: Float
     public let variance: Float
@@ -14,7 +14,7 @@ public struct EdgeProfile: Sendable, Equatable {
 }
 
 /// Per-edge statistics for all four screen edges.
-public struct EdgeProfileSet: Sendable, Equatable {
+public struct EdgeProfileSet: Sendable, Equatable, Codable {
     public let top: EdgeProfile
     public let bottom: EdgeProfile
     public let left: EdgeProfile

@@ -4,6 +4,7 @@ import SwiftUI
 
 import ClipAnalysis
 import DisplayTopology
+import LockScreenSupport
 import MetalRenderer
 import PowerGuard
 
@@ -70,6 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ambientProfile: AmbientProfile?
     private var settings: AppSettings = AppSettingsStore.load()
     private var clipLoadGeneration: UInt64 = 0
+    private let lockScreenStore = LockScreenSharedStore()
+    private var lockScreenSync: LockScreenWallpaperSync?
+    private var wasScreenLocked: Bool = false
+    private var activeFPS: Int = 20
 
     init(config: CLIConfig) {
         self.config = config
@@ -88,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let initialCols = config.cols ?? settings.targetCols
         let initialFPS = config.fps ?? 20
+        self.activeFPS = initialFPS
         let initialEdge = config.edgeThreshold ?? settings.edgeThreshold
         let initialAmbient = config.ambientIntensity ?? settings.ambientIntensity
         let initialAmbientMode = AmbientMode(rawValue: settings.ambientMode) ?? .auto
@@ -139,19 +145,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             renderer.crossfadeEnabled = initialCrossfade
             renderer.colorAdjustment = initialColorAdjustment
             self.renderer = renderer
+
+            let lockScreenSync = LockScreenWallpaperSync(
+                store: lockScreenStore,
+                metalContext: renderer.metalContext,
+                savedOriginalWallpapers: settings.savedOriginalWallpaperPaths,
+                resolvedColsProvider: { [weak renderer] role, width in
+                    renderer?.resolvedColumns(for: role, screenWidth: width) ?? initialCols
+                },
+                liveTextureProvider: { [weak renderer] in
+                    (renderer?.currentVideoTexture, renderer?.currentVideoSize)
+                }
+            )
+            lockScreenSync.onError = { [weak self] message in
+                self?.viewModel?.lockScreenError = message
+            }
+            self.lockScreenSync = lockScreenSync
         } catch {
             fputs("[WallpaperApp] Failed to start renderer: \(error)\n", stderr)
             NSApp.terminate(nil)
             return
         }
 
+        let initialLockScreenMode = LockScreenMode(rawValue: settings.lockScreenMode) ?? .off
+
         let powerObserver = SystemPowerObserver { [weak self] state in
             guard let self else { return }
             self.renderer?.updatePowerState(state)
             self.viewModel?.powerState = state
             self.syncDisplayDecisions()
+            if state.isScreenLocked && !self.wasScreenLocked {
+                self.lockScreenSync?.flushPendingSyncIfNeeded()
+            }
+            self.wasScreenLocked = state.isScreenLocked
         }
         self.powerObserver = powerObserver
+        self.wasScreenLocked = powerObserver.currentState.isScreenLocked
         self.renderer?.updatePowerState(powerObserver.currentState)
 
         setupViewModelAndPopover(
@@ -166,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             renderTheme: initialRenderTheme,
             crossfadeEnabled: initialCrossfade,
             colorAdjustment: settings.colorAdjustment,
+            lockScreenMode: initialLockScreenMode,
             powerState: powerObserver.currentState
         )
 
@@ -186,6 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let initialClipURL {
             loadAmbientProfile(for: initialClipURL)
+        } else {
+            syncLockScreen(debounced: false)
         }
 
         print("[WallpaperApp] Running on \(NSScreen.screens.count) display(s) (cols=\(initialCols), fps=\(initialFPS), edge=\(initialEdge), ambient=\(initialAmbient), power=\(powerObserver.currentState.source.rawValue), lowPower=\(powerObserver.currentState.isLowPowerModeEnabled))")
@@ -197,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        lockScreenSync?.flushPendingSyncIfNeeded()
         powerObserver?.stop()
         powerObserver = nil
         renderer?.stop()
@@ -214,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         renderTheme: RenderTheme,
         crossfadeEnabled: Bool,
         colorAdjustment: ColorAdjustment,
+        lockScreenMode: LockScreenMode,
         powerState: PowerState
     ) {
         let vm = WallpaperViewModel(
@@ -228,6 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             renderTheme: renderTheme,
             crossfadeEnabled: crossfadeEnabled,
             colorAdjustment: colorAdjustment,
+            lockScreenMode: lockScreenMode,
+            screenSaverStatus: ScreenSaverInstaller.currentStatus(),
             powerState: powerState
         )
 
@@ -251,42 +287,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.renderer?.targetCols = newCols
             self.settings.targetCols = newCols
             AppSettingsStore.save(self.settings)
+            self.syncLockScreen(debounced: true)
         }
         vm.onEdgeThresholdChanged = { [weak self] newEdge in
             guard let self else { return }
             self.renderer?.edgeThreshold = newEdge
             self.settings.edgeThreshold = newEdge
             AppSettingsStore.save(self.settings)
+            self.syncLockScreen(debounced: true)
         }
         vm.onAmbientIntensityChanged = { [weak self] newIntensity in
             guard let self else { return }
             self.renderer?.ambientIntensity = newIntensity
             self.settings.ambientIntensity = newIntensity
             AppSettingsStore.save(self.settings)
+            self.syncLockScreen(debounced: true)
         }
         vm.onAmbientModeChanged = { [weak self] newMode in
             guard let self else { return }
             self.renderer?.ambientMode = newMode
             self.settings.ambientMode = newMode.rawValue
             AppSettingsStore.save(self.settings)
+            self.syncLockScreen(debounced: true)
         }
         vm.onRenderThemeChanged = { [weak self] newTheme in
             guard let self else { return }
             self.renderer?.renderTheme = newTheme
             self.settings.renderTheme = newTheme.rawValue
             AppSettingsStore.save(self.settings)
+            self.syncLockScreen(debounced: true)
         }
         vm.onCrossfadeChanged = { [weak self] enabled in
             guard let self else { return }
             self.renderer?.crossfadeEnabled = enabled
             self.settings.crossfadeEnabled = enabled
             AppSettingsStore.save(self.settings)
+            self.syncLockScreen(debounced: true)
         }
         vm.onColorAdjustmentChanged = { [weak self] adjustment in
             guard let self else { return }
             self.renderer?.colorAdjustment = adjustment
             self.settings.applyColorAdjustment(adjustment)
             AppSettingsStore.save(self.settings)
+            self.syncLockScreen(debounced: true)
+        }
+        vm.onLockScreenModeChanged = { [weak self] newMode in
+            self?.updateLockScreenMode(newMode)
+        }
+        vm.onInstallScreenSaver = { [weak self] in
+            self?.installScreenSaverAndOpenSettings()
+        }
+        vm.onOpenScreenSaverSettings = {
+            ScreenSaverInstaller.openScreenSaverSettings()
+        }
+        vm.onStartScreenSaverNow = { [weak self] in
+            self?.lockScreenSync?.flushPendingSyncIfNeeded()
+            self?.popover?.performClose(nil)
+            ScreenSaverInstaller.startScreenSaverNow()
         }
         vm.onTogglePause = { [weak self] in
             guard let self, let renderer = self.renderer else { return }
@@ -383,6 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ambientProfile = nil
             viewModel?.ambientProfile = nil
             renderer.updateAmbientProfile(nil)
+            syncLockScreen(debounced: false)
         }
     }
 
@@ -423,6 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.ambientProfile = profile
                 self.viewModel?.ambientProfile = profile
                 self.renderer?.updateAmbientProfile(profile)
+                self.syncLockScreen(debounced: false)
             }
         }
     }
@@ -453,6 +512,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         renderer?.updateTopology(topology, screens: screenMap, profile: ambientProfile)
         viewModel?.topology = topology
         syncDisplayDecisions()
+        syncLockScreen(debounced: true)
+    }
+
+    private func updateLockScreenMode(_ mode: LockScreenMode) {
+        let screens = NSScreen.screens
+        if mode == .off {
+            lockScreenSync?.restoreOriginalWallpapers(screens: screens)
+            settings.savedOriginalWallpaperPaths = lockScreenSync?.savedOriginalWallpapers ?? [:]
+        } else if let lockScreenSync {
+            settings.savedOriginalWallpaperPaths = lockScreenSync.captureOriginalWallpapersIfNeeded(screens: screens)
+        }
+        settings.lockScreenMode = mode.rawValue
+        AppSettingsStore.save(settings)
+        viewModel?.lockScreenMode = mode
+        viewModel?.screenSaverStatus = ScreenSaverInstaller.currentStatus()
+        syncLockScreen(debounced: false)
+    }
+
+    private func installScreenSaverAndOpenSettings() {
+        do {
+            try ScreenSaverInstaller.installOrUpdate()
+            viewModel?.lockScreenError = nil
+            viewModel?.screenSaverStatus = ScreenSaverInstaller.currentStatus()
+            ScreenSaverInstaller.openScreenSaverSettings()
+        } catch {
+            viewModel?.lockScreenError = error.localizedDescription
+            viewModel?.screenSaverStatus = ScreenSaverInstaller.currentStatus()
+        }
+    }
+
+    private func syncLockScreen(debounced: Bool) {
+        guard let lockScreenSync, let renderer else { return }
+        let mode = LockScreenMode(rawValue: settings.lockScreenMode) ?? .off
+        if mode != .off {
+            let updatedOriginals = lockScreenSync.captureOriginalWallpapersIfNeeded(screens: NSScreen.screens)
+            if updatedOriginals != settings.savedOriginalWallpaperPaths {
+                settings.savedOriginalWallpaperPaths = updatedOriginals
+                AppSettingsStore.save(settings)
+            }
+        }
+        let screensByID = ScreenDescriptorFactory.screenMap(from: NSScreen.screens)
+        let input = LockScreenSyncInput(
+            mode: mode,
+            clipURL: viewModel?.clipURL,
+            topology: renderer.currentTopology,
+            screensByID: screensByID,
+            targetCols: renderer.targetCols,
+            edgeThreshold: renderer.edgeThreshold,
+            contrastBoost: renderer.contrastBoost,
+            ambientIntensity: renderer.ambientIntensity,
+            ambientMode: renderer.ambientMode,
+            renderTheme: renderer.renderTheme,
+            crossfadeEnabled: renderer.crossfadeEnabled,
+            colorAdjustment: renderer.colorAdjustment,
+            ambientProfile: ambientProfile,
+            acFPS: activeFPS,
+            batteryFPS: min(12, activeFPS)
+        )
+        if debounced {
+            lockScreenSync.scheduleSync(input: input)
+        } else {
+            lockScreenSync.syncNow(input: input)
+        }
     }
 
     private func syncDisplayDecisions() {
@@ -473,6 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            viewModel?.screenSaverStatus = ScreenSaverInstaller.currentStatus()
             syncDisplayDecisions()
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

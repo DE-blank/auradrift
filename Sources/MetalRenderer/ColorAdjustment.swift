@@ -5,7 +5,7 @@ import ClipAnalysis
 
 /// User-controlled color manipulation applied synchronously across the main ASCII
 /// video, border bleed, and secondary ambient displays.
-public struct ColorAdjustment: Sendable, Equatable {
+public struct ColorAdjustment: Sendable, Equatable, Codable {
     /// Hue rotation in degrees (`-180 ... 180`), `0` = original clip colors.
     public var hueShiftDegrees: Float
     /// Optional explicit override for the ambient/duotone base color. When `nil`,

@@ -21,6 +21,22 @@ public final class MultiDisplayRenderer {
         topology
     }
 
+    public var metalContext: MetalContext {
+        context
+    }
+
+    public var currentVideoTexture: MTLTexture? {
+        videoFeed?.cachedTexture
+    }
+
+    public var currentVideoSize: CGSize? {
+        videoFeed?.videoSize
+    }
+
+    public func resolvedColumns(for role: ScreenRenderer.Role, screenWidth: CGFloat) -> Int {
+        resolvedCols(role: role, screenWidth: screenWidth)
+    }
+
     public var targetCols: Int {
         didSet { applyTunables() }
     }

@@ -40,6 +40,9 @@ final class WallpaperViewModel: ObservableObject {
     @Published var customBaseColor: ClipAnalysis.RGBColor?
     @Published var customAccentColor: ClipAnalysis.RGBColor?
     @Published var isPaused: Bool = false
+    @Published var lockScreenMode: LockScreenMode
+    @Published var screenSaverStatus: ScreenSaverInstaller.InstallStatus
+    @Published var lockScreenError: String?
     @Published var launchAtLogin: Bool
     @Published var launchAtLoginError: String?
     @Published var clipError: String?
@@ -58,6 +61,10 @@ final class WallpaperViewModel: ObservableObject {
     var onRenderThemeChanged: ((RenderTheme) -> Void)?
     var onCrossfadeChanged: ((Bool) -> Void)?
     var onColorAdjustmentChanged: ((ColorAdjustment) -> Void)?
+    var onLockScreenModeChanged: ((LockScreenMode) -> Void)?
+    var onInstallScreenSaver: (() -> Void)?
+    var onOpenScreenSaverSettings: (() -> Void)?
+    var onStartScreenSaverNow: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var onQuit: (() -> Void)?
 
@@ -73,6 +80,8 @@ final class WallpaperViewModel: ObservableObject {
         renderTheme: RenderTheme = .auto,
         crossfadeEnabled: Bool = false,
         colorAdjustment: ColorAdjustment = .identity,
+        lockScreenMode: LockScreenMode = .off,
+        screenSaverStatus: ScreenSaverInstaller.InstallStatus = .notInstalled,
         powerState: PowerState
     ) {
         self.clipURL = clipURL
@@ -88,6 +97,8 @@ final class WallpaperViewModel: ObservableObject {
         self.hueShiftDegrees = Double(colorAdjustment.hueShiftDegrees)
         self.customBaseColor = colorAdjustment.customBaseColor
         self.customAccentColor = colorAdjustment.customAccentColor
+        self.lockScreenMode = lockScreenMode
+        self.screenSaverStatus = screenSaverStatus
         self.powerState = powerState
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
     }
@@ -309,6 +320,7 @@ struct MenuBarPopoverView: View {
             clipSection
             topologySection
             slidersSection
+            lockScreenSection
             footerSection
         }
         .padding(14)
@@ -715,6 +727,117 @@ struct MenuBarPopoverView: View {
                 .onChange(of: viewModel.crossfadeEnabled) { _, enabled in
                     viewModel.onCrossfadeChanged?(enabled)
                 }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.primary.opacity(0.05))
+        )
+    }
+
+    private var lockScreenBadgeLabel: String {
+        switch viewModel.lockScreenMode {
+        case .off: return "Off"
+        case .staticOnly: return "Static"
+        case .liveOnACStaticOnBattery: return "AC Live"
+        case .alwaysLive: return "Live"
+        }
+    }
+
+    private var lockScreenDescription: String {
+        switch viewModel.lockScreenMode {
+        case .off:
+            return "Uses your original macOS desktop & lock screen wallpaper."
+        case .staticOnly:
+            return "Static ASCII wallpaper synced to macOS Lock Screen (0% battery)."
+        case .liveOnACStaticOnBattery:
+            return "Live ASCII on AC (20 fps) · Static fallback on battery & Low Power."
+        case .alwaysLive:
+            return "Live ASCII on AC (20 fps) & battery (12 fps) · Static in Low Power."
+        }
+    }
+
+    private var lockScreenSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Lock Screen")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text(lockScreenBadgeLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Picker("Lock Screen", selection: $viewModel.lockScreenMode) {
+                Text("Off").tag(LockScreenMode.off)
+                Text("Static").tag(LockScreenMode.staticOnly)
+                Text("AC Live").tag(LockScreenMode.liveOnACStaticOnBattery)
+                Text("Live").tag(LockScreenMode.alwaysLive)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: viewModel.lockScreenMode) { _, newMode in
+                viewModel.onLockScreenModeChanged?(newMode)
+            }
+
+            Text(lockScreenDescription)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if viewModel.lockScreenMode == .liveOnACStaticOnBattery || viewModel.lockScreenMode == .alwaysLive {
+                HStack(spacing: 6) {
+                    switch viewModel.screenSaverStatus {
+                    case .notInstalled:
+                        Button("Install Screen Saver…") {
+                            viewModel.onInstallScreenSaver?()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    case .outdated:
+                        Button("Update Screen Saver") {
+                            viewModel.onInstallScreenSaver?()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        Button("Settings…") {
+                            viewModel.onOpenScreenSaverSettings?()
+                        }
+                        .controlSize(.small)
+                    case .installed:
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                            Text("Installed")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Lock Live") {
+                            viewModel.onStartScreenSaverNow?()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        Button("Settings…") {
+                            viewModel.onOpenScreenSaverSettings?()
+                        }
+                        .controlSize(.small)
+                    case .unavailableInDevBuild:
+                        Text("Build Auradrift.app via scripts/build-app.sh to install Screen Saver")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            if let lockScreenError = viewModel.lockScreenError {
+                Text(lockScreenError)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(10)
         .background(

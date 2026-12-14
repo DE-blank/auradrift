@@ -25,16 +25,21 @@ public final class MetalContext {
         self.fallbackTexture = try Self.makeFallbackTexture(device: device)
     }
 
-    /// Resolves a shader file across a `.app` bundle's `Contents/Resources/` first,
+    /// Resolves a shader file across the `MetalRenderer` owning bundle first (essential
+    /// when hosted inside `.saver` / plugin bundles where `Bundle.main` is the host process),
     /// then `Bundle.main`, and finally SwiftPM's `Bundle.module`.
     private static func shaderURL(forResource name: String, withExtension ext: String) -> URL? {
-        if let resourceBundleURL = Bundle.main.resourceURL?.appendingPathComponent("auradrift_MetalRenderer.bundle"),
-           let bundle = Bundle(url: resourceBundleURL),
-           let url = bundle.url(forResource: name, withExtension: ext) {
-            return url
-        }
-        if let url = Bundle.main.url(forResource: name, withExtension: ext) {
-            return url
+        let classBundle = Bundle(for: MetalContext.self)
+        let candidateBundles: [Bundle] = (classBundle == Bundle.main) ? [classBundle] : [classBundle, .main]
+        for bundle in candidateBundles {
+            if let resourceBundleURL = bundle.resourceURL?.appendingPathComponent("auradrift_MetalRenderer.bundle"),
+               let nestedBundle = Bundle(url: resourceBundleURL),
+               let url = nestedBundle.url(forResource: name, withExtension: ext) {
+                return url
+            }
+            if let url = bundle.url(forResource: name, withExtension: ext) {
+                return url
+            }
         }
         return Bundle.module.url(forResource: name, withExtension: ext)
     }

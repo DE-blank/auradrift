@@ -222,106 +222,49 @@ public final class ScreenRenderer: NSObject {
         }
 
         let viewportPoints = wallpaperWindow.window.frame.size
+        let videoTex: MTLTexture?
+        let cfTex: MTLTexture?
+        let cfAlpha: Float
+        switch role {
+        case .main:
+            videoTex = videoFeed?.currentTexture()
+            (cfTex, cfAlpha) = videoFeed?.crossfadeState() ?? (nil, 0)
+        case .ambient:
+            videoTex = videoFeed?.cachedTexture
+            cfTex = nil
+            cfAlpha = 0
+        }
 
-        let framing = ASCIIFraming.compute(
+        let params = ASCIIFrameRenderParams(
+            role: role,
             viewportPoints: viewportPoints,
             videoSize: videoFeed?.videoSize ?? viewportPoints,
             targetCols: targetCols,
-            glyphAspect: context.glyphAtlas.glyphAspect
+            edgeThreshold: edgeThreshold,
+            contrastBoost: contrastBoost,
+            ambientIntensity: ambientIntensity,
+            ambientMode: ambientMode,
+            renderTheme: renderTheme,
+            colorAdjustment: colorAdjustment,
+            ambientProfile: ambientProfile,
+            inheritedDirection: inheritedDirection,
+            time: Float(CACurrentMediaTime() - startTime),
+            videoTexture: videoTex,
+            crossfadeTexture: cfTex,
+            crossfadeAlpha: cfAlpha
         )
 
-        let passDescriptor = MTLRenderPassDescriptor()
-        passDescriptor.colorAttachments[0].texture = drawable.texture
-        passDescriptor.colorAttachments[0].loadAction = .clear
-        passDescriptor.colorAttachments[0].storeAction = .store
-        passDescriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
-
         guard let commandBuffer = context.commandQueue.makeCommandBuffer(),
-              let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
+              ASCIIFrameEncoder.encode(
+                  context: context,
+                  commandBuffer: commandBuffer,
+                  targetTexture: drawable.texture,
+                  params: params
+              ) else {
             return
         }
 
-        let viewportSize = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
-
-        switch role {
-        case .main:
-            renderMainFrame(encoder: encoder, viewportSize: viewportSize, framing: framing)
-        case .ambient:
-            renderAmbientFrame(encoder: encoder, framing: framing)
-        }
-
-        encoder.endEncoding()
-
         commandBuffer.present(drawable)
         commandBuffer.commit()
-    }
-
-    private func renderMainFrame(encoder: MTLRenderCommandEncoder, viewportSize: SIMD2<Float>, framing: ASCIIFraming) {
-        let videoTex = videoFeed?.currentTexture()
-        let hasVideo = (videoTex != nil)
-        let (cfTex, cfAlpha) = videoFeed?.crossfadeState() ?? (nil, 0)
-        let resolvedMode = AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile)
-        let resolvedTheme = RenderTheme.resolve(preferred: renderTheme, profile: ambientProfile)
-
-        var uniforms = ASCIIUniforms(
-            viewportSize: viewportSize,
-            gridSize: SIMD2<Float>(Float(framing.cols), Float(framing.rows)),
-            videoScale: framing.videoScale,
-            videoOffset: framing.videoOffset,
-            glyphCount: UInt32(context.glyphAtlas.glyphCount),
-            densityCount: UInt32(context.glyphAtlas.densityCount),
-            hasVideo: hasVideo ? 1 : 0,
-            edgeThreshold: edgeThreshold,
-            contrastBoost: contrastBoost,
-            time: Float(CACurrentMediaTime() - startTime),
-            ambientProfile: ambientProfile,
-            ambientIntensity: ambientIntensity,
-            crossfadeAlpha: cfAlpha,
-            ambientMode: resolvedMode,
-            theme: resolvedTheme,
-            colorAdjustment: colorAdjustment
-        )
-
-        encoder.setRenderPipelineState(context.mainPipeline)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ASCIIUniforms>.stride, index: 0)
-        encoder.setFragmentTexture(context.glyphAtlas.texture, index: 0)
-        encoder.setFragmentTexture(videoTex ?? context.fallbackTexture, index: 1)
-        encoder.setFragmentTexture(cfTex ?? context.fallbackTexture, index: 2)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-    }
-
-    private func renderAmbientFrame(encoder: MTLRenderCommandEncoder, framing: ASCIIFraming) {
-        let facingEdge = inheritedDirection.map { AmbientEdgeRouting.facingEdge(for: $0) } ?? .none
-        let inheritedEdge: EdgeProfile?
-        if let direction = inheritedDirection, let profile = ambientProfile {
-            inheritedEdge = AmbientEdgeRouting.edgeProfile(for: direction, in: profile)
-        } else {
-            inheritedEdge = nil
-        }
-
-        let videoTex = videoFeed?.cachedTexture
-        let resolvedMode = AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile)
-        let resolvedTheme = RenderTheme.resolve(preferred: renderTheme, profile: ambientProfile)
-
-        var uniforms = AmbientUniforms(
-            gridSize: SIMD2<Float>(Float(framing.cols), Float(framing.rows)),
-            profile: ambientProfile,
-            inheritedEdge: inheritedEdge,
-            facingEdge: facingEdge,
-            time: Float(CACurrentMediaTime() - startTime),
-            glyphCount: context.glyphAtlas.glyphCount,
-            densityCount: context.glyphAtlas.densityCount,
-            ambientIntensity: ambientIntensity,
-            ambientMode: resolvedMode,
-            hasVideo: videoTex != nil,
-            theme: resolvedTheme,
-            colorAdjustment: colorAdjustment
-        )
-
-        encoder.setRenderPipelineState(context.ambientPipeline)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<AmbientUniforms>.stride, index: 0)
-        encoder.setFragmentTexture(context.glyphAtlas.texture, index: 0)
-        encoder.setFragmentTexture(videoTex ?? context.fallbackTexture, index: 1)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 }

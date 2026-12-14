@@ -1,7 +1,7 @@
 import Foundation
 
 /// sRGB-encoded color with components in `0...1`. Value type, headless-testable.
-public struct RGBColor: Sendable, Equatable, Hashable {
+public struct RGBColor: Sendable, Equatable, Hashable, Codable {
     public let r: Float
     public let g: Float
     public let b: Float

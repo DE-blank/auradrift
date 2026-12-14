@@ -160,4 +160,41 @@ struct PowerGuardTests {
             #expect(result == expected, "source=\(source) lowPower=\(lowPower) locked=\(locked) occluded=\(occluded)")
         }
     }
+
+    // MARK: - 10. Lock Screen Power Policy
+
+    @Test
+    func lockScreenPolicyCoversAllModeSourceAndLowPowerCombinations() {
+        struct Case {
+            let mode: LockScreenMode
+            let source: PowerSource
+            let lowPower: Bool
+            let locked: Bool
+            let expectedFPS: Int
+            let expectedLive: Bool
+        }
+
+        let cases: [Case] = [
+            Case(mode: .off, source: .ac, lowPower: false, locked: true, expectedFPS: 0, expectedLive: false),
+            Case(mode: .off, source: .battery, lowPower: false, locked: true, expectedFPS: 0, expectedLive: false),
+            Case(mode: .staticOnly, source: .ac, lowPower: false, locked: true, expectedFPS: 0, expectedLive: false),
+            Case(mode: .staticOnly, source: .battery, lowPower: false, locked: true, expectedFPS: 0, expectedLive: false),
+            Case(mode: .liveOnACStaticOnBattery, source: .ac, lowPower: false, locked: true, expectedFPS: 20, expectedLive: true),
+            Case(mode: .liveOnACStaticOnBattery, source: .battery, lowPower: false, locked: true, expectedFPS: 0, expectedLive: false),
+            Case(mode: .liveOnACStaticOnBattery, source: .ac, lowPower: true, locked: true, expectedFPS: 0, expectedLive: false),
+            Case(mode: .alwaysLive, source: .ac, lowPower: false, locked: true, expectedFPS: 20, expectedLive: true),
+            Case(mode: .alwaysLive, source: .battery, lowPower: false, locked: true, expectedFPS: 12, expectedLive: true),
+            Case(mode: .alwaysLive, source: .battery, lowPower: true, locked: true, expectedFPS: 0, expectedLive: false),
+            Case(mode: .alwaysLive, source: .ac, lowPower: true, locked: false, expectedFPS: 0, expectedLive: false)
+        ]
+
+        for entry in cases {
+            let decision = LockScreenPowerPolicy.decision(
+                mode: entry.mode,
+                state: state(source: entry.source, lowPowerMode: entry.lowPower, locked: entry.locked)
+            )
+            #expect(decision.framesPerSecond == entry.expectedFPS)
+            #expect(decision.useLiveVideo == entry.expectedLive)
+        }
+    }
 }

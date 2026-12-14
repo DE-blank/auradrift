@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .library(name: "MetalRenderer", targets: ["MetalRenderer"]),
+        .library(name: "AuradriftSaver", type: .static, targets: ["AuradriftSaver"]),
         .executable(name: "WallpaperApp", targets: ["WallpaperApp"])
     ],
     targets: [
@@ -61,9 +62,26 @@ let package = Package(
                 .swiftLanguageMode(.v5)
             ]
         ),
+        .target(
+            name: "LockScreenSupport",
+            dependencies: ["ClipAnalysis", "DisplayTopology", "MetalRenderer", "PowerGuard"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .target(
+            name: "AuradriftSaver",
+            dependencies: ["MetalRenderer", "ClipAnalysis", "DisplayTopology", "PowerGuard", "LockScreenSupport"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ],
+            linkerSettings: [
+                .linkedFramework("ScreenSaver")
+            ]
+        ),
         .executableTarget(
             name: "WallpaperApp",
-            dependencies: ["MetalRenderer", "DisplayTopology", "ClipAnalysis", "PowerGuard"],
+            dependencies: ["MetalRenderer", "DisplayTopology", "ClipAnalysis", "PowerGuard", "LockScreenSupport"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
@@ -71,6 +89,13 @@ let package = Package(
         .testTarget(
             name: "MetalRendererTests",
             dependencies: ["MetalRenderer", "ClipAnalysis", "DisplayTopology", "PowerGuard"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .testTarget(
+            name: "LockScreenSupportTests",
+            dependencies: ["LockScreenSupport", "ClipAnalysis", "DisplayTopology", "MetalRenderer", "PowerGuard"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

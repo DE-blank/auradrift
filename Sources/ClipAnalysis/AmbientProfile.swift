@@ -2,7 +2,7 @@ import Foundation
 
 /// Compact, deterministic summary of a clip's visual character (~1 KB),
 /// used to drive ambient shaders on secondary displays.
-public struct AmbientProfile: Sendable, Equatable {
+public struct AmbientProfile: Sendable, Equatable, Codable {
     /// Weighted average of the muted/dark pixel mass.
     public let baseColor: RGBColor
     /// Up to two dominant glowing accent colors, most dominant first.

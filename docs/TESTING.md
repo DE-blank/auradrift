@@ -38,6 +38,11 @@ Tabellengetriebene Tests aller Zustands-Kombinationen:
 | Akku / AC | Aus | Nein | **Ja** (z. B. Vollbild-App) | **0 FPS** *(freie Monitore laufen weiter)* |
 | Akku / AC | Beliebig | **Ja** | Beliebig | **0 FPS** *(DisplayLink gestoppt)* |
 
+### 1.4 Lock-Screen-Policy, Shared Store & Offscreen-Snapshots
+* **`PowerGuardTests` (`LockScreenPowerPolicy`):** Prüft alle Kombinationen aus `LockScreenMode` (`off`, `staticOnly`, `liveOnACStaticOnBattery`, `alwaysLive`) × `PowerSource` (`ac`, `battery`) × `isLowPowerModeEnabled`.
+* **`LockScreenSupportTests`:** Prüft `LockScreenState` JSON-Roundtrips (inkl. `AmbientProfile`, `ColorAdjustment` und Display-Dimensionen), Clip-Staging via Hardlink/Copy inkl. Aufräumen älterer Clips sowie Snapshot-Pruning.
+* **`MetalRendererTests` (`OffscreenSnapshotRenderer`):** Rendert sowohl `.main`- als auch `.ambient`-Frames auf realer Metal-GPU in PNG-Dateien und verifiziert per `CGImageSource` die exakte Zielauflösung.
+
 ---
 
 ## 2. Frühe Hardware- & Energie-Abnahme auf macOS (ab M1, final in M3)

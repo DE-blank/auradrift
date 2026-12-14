@@ -15,6 +15,7 @@ A native macOS live wallpaper engine built with Metal and SwiftUI. It renders lo
 - **Smooth Loop Crossfade:** Optionally blends the final frames of a clip into the opening frames to hide hard loop cuts.
 - **Menu-Bar Library & Gallery:** Runs as a lightweight menu-bar agent (`LSUIElement`, no Dock icon) with live sliders, a 16:9 clip preview, a recent-clips list with thumbnails, a watched library folder with a visual gallery window, and **Launch at Login** support.
 - **Adaptive Power Management (`PowerGuard`):** Targets 20 fps on AC power and 12 fps on battery, freezes on a static frame (`0 fps`) in Low Power Mode, and pauses rendering when a display is covered by fullscreen windows or the screen is locked.
+- **Hybrid Lock Screen (Live `.saver` + Static Fallback):** Syncs a native macOS Screen Saver bundle (`Auradrift.saver`, embedded in `Auradrift.app` with 1-click installation) and static ASCII system wallpaper snapshots. Supports four modes: **Off**, **Static**, **AC Live** (live at 20 fps on AC, static fallback on battery/Low Power), and **Live** (live at 20 fps on AC and 12 fps on battery, static in Low Power).
 
 ## Requirements
 
@@ -72,6 +73,7 @@ Available flags:
    - **Appearance (Light / Dark):** `Auto`, `Dark`, or `Light`.
    - **Ambient Mode:** `Auto`, `Nebula`, or `Mirror-Warp`.
    - **Smooth Loop Crossfade:** Blends clip loop boundaries.
+   - **Lock Screen:** Choose between `Off`, `Static`, `AC Live`, or `Live`. For live modes, click **Install Screen Saver…** in the popover and select **Auradrift** once in *System Settings → Screen Saver*. Use **Lock Live** in the popover (or configure a macOS Hot Corner → *Start Screen Saver* alongside *System Settings → Lock Screen → Require password after screen saver begins: Immediately*) for instant `0 s` animated locking, since macOS's Touch ID lock button and `Cmd+Ctrl+Q` show the synced static wallpaper snapshot first.
 5. Settings are saved automatically in `UserDefaults` (`auradrift.appSettings`) and restored on launch.
 
 ## Architecture & Tests
@@ -80,9 +82,11 @@ The codebase is split into modular Swift targets under `Sources/`:
 
 - `DisplayTopology` — Monitor arrangement, aspect ratios, main-display persistence, and hotplug debouncing.
 - `ClipAnalysis` — Frame luminance, accent palette, and optical-flow extraction for ambient matching.
-- `PowerGuard` — Pure state machine mapping AC/battery/Low Power/occlusion/lock state to per-display frame rates.
-- `MetalRenderer` — `AVFoundation` texture pipeline, `ASCIIShader.metal`, `AmbientShader.metal`, crossfade cache, and multi-display coordinator.
-- `WallpaperApp` — Menu-bar agent, SwiftUI popover, thumbnail cache, gallery window, and CLI entry point.
+- `PowerGuard` — Pure state machine mapping AC/battery/Low Power/occlusion/lock state (and Lock Screen AC/battery policy) to frame rates.
+- `MetalRenderer` — `AVFoundation` texture pipeline, `ASCIIShader.metal`, `AmbientShader.metal`, offscreen PNG snapshot renderer, crossfade cache, and multi-display coordinator.
+- `LockScreenSupport` — Shared state and sandbox-safe clip/snapshot staging store for the Lock Screen bundle.
+- `AuradriftSaver` — Native `ScreenSaverView` bundle rendering live or static ASCII/Ambient frames behind the macOS Lock Screen.
+- `WallpaperApp` — Menu-bar agent, SwiftUI popover, thumbnail cache, gallery window, system wallpaper sync, and CLI entry point.
 
 Additional documentation lives in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md), and [`docs/TESTING.md`](docs/TESTING.md).
 

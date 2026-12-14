@@ -1,7 +1,7 @@
 import Foundation
 
 /// Direction of a display relative to the main display.
-public enum NeighborDirection: String, Sendable, Equatable, CaseIterable {
+public enum NeighborDirection: String, Sendable, Equatable, CaseIterable, Codable {
     case left
     case right
     case above

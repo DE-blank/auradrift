@@ -1,6 +1,8 @@
 import ClipAnalysis
 import CoreGraphics
 import DisplayTopology
+import Foundation
+import ImageIO
 import Metal
 import Testing
 @testable import MetalRenderer
@@ -332,5 +334,50 @@ struct MetalRendererTests {
         #expect(RenderTheme.resolve(preferred: .auto, profile: brightProfile) == .light)
         #expect(RenderTheme.resolve(preferred: .dark, profile: brightProfile) == .dark)
         #expect(RenderTheme.resolve(preferred: .light, profile: darkProfile) == .light)
+    }
+
+    @Test
+    @MainActor
+    func offscreenSnapshotRendererWritesValidMainAndAmbientPNGs() throws {
+        let context = try MetalContext.createDefault()
+        let renderer = OffscreenSnapshotRenderer(context: context)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auradrift-snapshot-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mainURL = tempDir.appendingPathComponent("main.png")
+        let mainParams = ASCIIFrameRenderParams(
+            role: .main,
+            viewportPoints: CGSize(width: 320, height: 180),
+            videoSize: CGSize(width: 320, height: 180),
+            targetCols: 120,
+            edgeThreshold: 0.18,
+            time: 1.0
+        )
+        try renderer.renderPNG(pixelWidth: 320, pixelHeight: 180, params: mainParams, to: mainURL)
+
+        let mainSource = try #require(CGImageSourceCreateWithURL(mainURL as CFURL, nil))
+        let mainImage = try #require(CGImageSourceCreateImageAtIndex(mainSource, 0, nil))
+        #expect(mainImage.width == 320)
+        #expect(mainImage.height == 180)
+
+        let ambientURL = tempDir.appendingPathComponent("ambient.png")
+        let ambientParams = ASCIIFrameRenderParams(
+            role: .ambient,
+            viewportPoints: CGSize(width: 240, height: 160),
+            videoSize: CGSize(width: 240, height: 160),
+            targetCols: 80,
+            edgeThreshold: 0.18,
+            inheritedDirection: .right,
+            time: 1.0
+        )
+        try renderer.renderPNG(pixelWidth: 240, pixelHeight: 160, params: ambientParams, to: ambientURL)
+
+        let ambientSource = try #require(CGImageSourceCreateWithURL(ambientURL as CFURL, nil))
+        let ambientImage = try #require(CGImageSourceCreateImageAtIndex(ambientSource, 0, nil))
+        #expect(ambientImage.width == 240)
+        #expect(ambientImage.height == 160)
     }
 }
