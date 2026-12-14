@@ -296,14 +296,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         self.galleryController = ClipGalleryWindowController(viewModel: vm, thumbnailCache: thumbnailCache)
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.title = "WP"
-            button.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
+            button.image = Self.makeMenuBarIcon()
+            button.imagePosition = .imageOnly
+            button.toolTip = "Auradrift"
+            button.setAccessibilityLabel("Auradrift")
             button.target = self
             button.action = #selector(togglePopover(_:))
         }
         self.statusItem = item
+    }
+
+    /// Minimalist halftone dot-and-dash wave template icon matching the Auradrift app icon.
+    private static func makeMenuBarIcon() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let cols = 7
+            let startX: CGFloat = 2.0
+            let stepX: CGFloat = 2.33
+            let rowStep: CGFloat = 2.55
+
+            for col in 0..<cols {
+                let t = Double(col) / Double(cols - 1)
+                let x = startX + CGFloat(col) * stepX
+                let centerY: CGFloat = 9.0 + CGFloat(sin(t * .pi * 2.0 + 0.35) * 2.75)
+                let edgeFade: CGFloat = (col == 0 || col == cols - 1) ? 0.65 : 1.0
+
+                for row in -1...1 {
+                    let y = centerY + CGFloat(row) * rowStep
+                    let isCore = (row == 0)
+                    let alpha: CGFloat = (isCore ? 1.0 : 0.58) * edgeFade
+                    NSColor.labelColor.withAlphaComponent(alpha).setFill()
+
+                    // Alternate crisp dots and micro-dashes along the wave (matching the app icon)
+                    if isCore && (col == 2 || col == 4) {
+                        let rect = NSRect(x: x - 1.1, y: y - 0.62, width: 2.2, height: 1.24)
+                        NSBezierPath(roundedRect: rect, xRadius: 0.62, yRadius: 0.62).fill()
+                    } else {
+                        let d: CGFloat = isCore ? (1.55 * (edgeFade < 1 ? 0.85 : 1.0)) : 1.05
+                        let rect = NSRect(x: x - d * 0.5, y: y - d * 0.5, width: d, height: d)
+                        NSBezierPath(ovalIn: rect).fill()
+                    }
+                }
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func selectClip(_ url: URL?) {

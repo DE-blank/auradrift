@@ -44,6 +44,10 @@ cp "$BINARY_PATH" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 cp -R "$BUNDLE_PATH" "${RESOURCES_DIR}/auradrift_MetalRenderer.bundle"
 
+if [[ -f "${REPO_ROOT}/Assets/AppIcon.icns" ]]; then
+  cp "${REPO_ROOT}/Assets/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+fi
+
 cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -57,6 +61,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 	<string>dev.blankde.auradrift</string>
 	<key>CFBundleExecutable</key>
 	<string>Auradrift</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
