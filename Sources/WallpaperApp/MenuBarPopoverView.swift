@@ -36,6 +36,9 @@ final class WallpaperViewModel: ObservableObject {
     @Published var ambientMode: AmbientMode
     @Published var renderTheme: RenderTheme
     @Published var crossfadeEnabled: Bool
+    @Published var hueShiftDegrees: Double
+    @Published var customBaseColor: ClipAnalysis.RGBColor?
+    @Published var customAccentColor: ClipAnalysis.RGBColor?
     @Published var isPaused: Bool = false
     @Published var launchAtLogin: Bool
     @Published var launchAtLoginError: String?
@@ -54,6 +57,7 @@ final class WallpaperViewModel: ObservableObject {
     var onAmbientModeChanged: ((AmbientMode) -> Void)?
     var onRenderThemeChanged: ((RenderTheme) -> Void)?
     var onCrossfadeChanged: ((Bool) -> Void)?
+    var onColorAdjustmentChanged: ((ColorAdjustment) -> Void)?
     var onTogglePause: (() -> Void)?
     var onQuit: (() -> Void)?
 
@@ -68,6 +72,7 @@ final class WallpaperViewModel: ObservableObject {
         ambientMode: AmbientMode = .auto,
         renderTheme: RenderTheme = .auto,
         crossfadeEnabled: Bool = false,
+        colorAdjustment: ColorAdjustment = .identity,
         powerState: PowerState
     ) {
         self.clipURL = clipURL
@@ -80,8 +85,73 @@ final class WallpaperViewModel: ObservableObject {
         self.ambientMode = ambientMode
         self.renderTheme = renderTheme
         self.crossfadeEnabled = crossfadeEnabled
+        self.hueShiftDegrees = Double(colorAdjustment.hueShiftDegrees)
+        self.customBaseColor = colorAdjustment.customBaseColor
+        self.customAccentColor = colorAdjustment.customAccentColor
         self.powerState = powerState
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+    }
+
+    var currentColorAdjustment: ColorAdjustment {
+        ColorAdjustment(
+            hueShiftDegrees: Float(hueShiftDegrees),
+            customBaseColor: customBaseColor,
+            customAccentColor: customAccentColor
+        )
+    }
+
+    /// Dominant accent hue (`0...1`) extracted from the active clip, used to anchor
+    /// the center (`0°`) of the visual Hue Shift gradient bar.
+    var dominantAccentHue: Double {
+        let reference = ambientProfile?.accents.first ?? ambientProfile?.baseColor ?? ClipAnalysis.RGBColor(r: 0.25, g: 0.72, b: 0.85)
+        return ColorAdjustment.dominantHue(of: reference)
+    }
+
+    var effectiveBaseSwiftUIColor: Color {
+        let fallback = ambientProfile?.baseColor ?? ClipAnalysis.RGBColor(r: 0.06, g: 0.10, b: 0.18)
+        let resolved = currentColorAdjustment.resolveBase(defaultColor: fallback)
+        return Color(red: Double(resolved.r), green: Double(resolved.g), blue: Double(resolved.b))
+    }
+
+    var effectiveAccentSwiftUIColor: Color {
+        let fallback = ambientProfile?.accents.first ?? ambientProfile?.baseColor ?? ClipAnalysis.RGBColor(r: 0.25, g: 0.72, b: 0.85)
+        let resolved = currentColorAdjustment.resolveAccent(defaultColor: fallback)
+        return Color(red: Double(resolved.r), green: Double(resolved.g), blue: Double(resolved.b))
+    }
+
+    func updateHueShift(_ degrees: Double) {
+        let clamped = min(max(degrees, -180.0), 180.0)
+        hueShiftDegrees = clamped
+        onColorAdjustmentChanged?(currentColorAdjustment)
+    }
+
+    func updateCustomBaseColor(_ color: Color) {
+        guard let rgb = Self.rgbColor(from: color) else { return }
+        customBaseColor = rgb
+        onColorAdjustmentChanged?(currentColorAdjustment)
+    }
+
+    func updateCustomAccentColor(_ color: Color) {
+        guard let rgb = Self.rgbColor(from: color) else { return }
+        customAccentColor = rgb
+        onColorAdjustmentChanged?(currentColorAdjustment)
+    }
+
+    func resetColorAdjustment() {
+        hueShiftDegrees = 0
+        customBaseColor = nil
+        customAccentColor = nil
+        onColorAdjustmentChanged?(.identity)
+    }
+
+    private static func rgbColor(from color: Color) -> ClipAnalysis.RGBColor? {
+        let nsColor = NSColor(color)
+        guard let srgb = nsColor.usingColorSpace(.sRGB) else { return nil }
+        return ClipAnalysis.RGBColor(
+            r: Float(srgb.redComponent),
+            g: Float(srgb.greenComponent),
+            b: Float(srgb.blueComponent)
+        )
     }
 
     var allLibraryClips: [URL] {
@@ -538,6 +608,61 @@ struct MenuBarPopoverView: View {
                     }
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("Color Shift")
+                        .font(.caption)
+                    Spacer()
+                    let deg = Int(viewModel.hueShiftDegrees.rounded())
+                    Text(deg == 0 ? "Original" : (deg > 0 ? "+\(deg)°" : "\(deg)°"))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    if !viewModel.currentColorAdjustment.isIdentity {
+                        Button {
+                            viewModel.resetColorAdjustment()
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help("Reset color & palette to clip defaults")
+                    }
+                }
+
+                HueShiftSliderView(
+                    baseHue: viewModel.dominantAccentHue,
+                    degrees: Binding(
+                        get: { viewModel.hueShiftDegrees },
+                        set: { viewModel.updateHueShift($0) }
+                    )
+                )
+
+                HStack(spacing: 12) {
+                    ColorPicker(
+                        "Base",
+                        selection: Binding(
+                            get: { viewModel.effectiveBaseSwiftUIColor },
+                            set: { viewModel.updateCustomBaseColor($0) }
+                        ),
+                        supportsOpacity: false
+                    )
+                    .font(.caption2)
+
+                    ColorPicker(
+                        "Accent",
+                        selection: Binding(
+                            get: { viewModel.effectiveAccentSwiftUIColor },
+                            set: { viewModel.updateCustomAccentColor($0) }
+                        ),
+                        supportsOpacity: false
+                    )
+                    .font(.caption2)
+
+                    Spacer()
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("Appearance (Light / Dark)")
@@ -708,5 +833,90 @@ private struct DisplayTopologyMapView: View {
         case .superUltrawide32x9: return "32:9"
         case .unknown: return "Display"
         }
+    }
+}
+
+/// Interactive color-spectrum bar anchored so its center (`0°`) displays the
+/// clip's own dominant accent color, and every position left/right shows the
+/// exact resulting color after applying that hue shift.
+private struct HueShiftSliderView: View {
+    let baseHue: Double
+    @Binding var degrees: Double
+
+    private var gradientColors: [Color] {
+        (0...12).map { step in
+            let frac = Double(step) / 12.0
+            let shift = (frac - 0.5) // -0.5 ... +0.5 (-180° ... +180°)
+            let hue = Self.wrapHue(baseHue + shift)
+            return Color(hue: hue, saturation: 0.85, brightness: 0.95)
+        }
+    }
+
+    private var activeThumbColor: Color {
+        let hue = Self.wrapHue(baseHue + degrees / 360.0)
+        return Color(hue: hue, saturation: 0.85, brightness: 0.98)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+            let thumbSize: CGFloat = 14
+            let usableWidth = max(width - thumbSize, 1)
+            let normalized = (degrees + 180.0) / 360.0
+            let thumbX = thumbSize * 0.5 + CGFloat(normalized) * usableWidth
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: gradientColors,
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 8)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                    )
+
+                // Center notch marking 0° (clip's original color)
+                Rectangle()
+                    .fill(Color.white.opacity(0.85))
+                    .frame(width: 1.5, height: 10)
+                    .position(x: width * 0.5, y: 8)
+
+                // Active color thumb
+                Circle()
+                    .fill(activeThumbColor)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.white, lineWidth: 2)
+                    )
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .position(x: thumbX, y: 8)
+            }
+            .frame(height: 16)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let clampedX = min(max(value.location.x - thumbSize * 0.5, 0), usableWidth)
+                        var newDeg = (Double(clampedX / usableWidth) * 360.0) - 180.0
+                        // Gentle magnetic snap to 0° (Original)
+                        if abs(newDeg) < 4.5 {
+                            newDeg = 0
+                        }
+                        degrees = newDeg
+                    }
+            )
+        }
+        .frame(height: 16)
+    }
+
+    private static func wrapHue(_ h: Double) -> Double {
+        let wrapped = h.truncatingRemainder(dividingBy: 1.0)
+        return wrapped < 0 ? wrapped + 1.0 : wrapped
     }
 }

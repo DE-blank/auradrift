@@ -1,5 +1,6 @@
 import Foundation
 
+import ClipAnalysis
 import MetalRenderer
 
 /// Persisted user preferences restored on launch unless overridden by CLI flags.
@@ -13,6 +14,9 @@ struct AppSettings: Codable, Equatable {
     var ambientMode: String = AmbientMode.auto.rawValue
     var renderTheme: String = RenderTheme.auto.rawValue
     var crossfadeEnabled: Bool = false
+    var hueShiftDegrees: Float = 0.0
+    var customBaseColorRGB: [Float]? = nil
+    var customAccentColorRGB: [Float]? = nil
 
     init(
         lastClipPath: String? = nil,
@@ -23,7 +27,10 @@ struct AppSettings: Codable, Equatable {
         recentClipPaths: [String] = [],
         ambientMode: String = AmbientMode.auto.rawValue,
         renderTheme: String = RenderTheme.auto.rawValue,
-        crossfadeEnabled: Bool = false
+        crossfadeEnabled: Bool = false,
+        hueShiftDegrees: Float = 0.0,
+        customBaseColorRGB: [Float]? = nil,
+        customAccentColorRGB: [Float]? = nil
     ) {
         self.lastClipPath = lastClipPath
         self.libraryFolderPath = libraryFolderPath
@@ -34,6 +41,9 @@ struct AppSettings: Codable, Equatable {
         self.ambientMode = ambientMode
         self.renderTheme = renderTheme
         self.crossfadeEnabled = crossfadeEnabled
+        self.hueShiftDegrees = hueShiftDegrees
+        self.customBaseColorRGB = customBaseColorRGB
+        self.customAccentColorRGB = customAccentColorRGB
     }
 
     init(from decoder: Decoder) throws {
@@ -47,6 +57,28 @@ struct AppSettings: Codable, Equatable {
         self.ambientMode = try container.decodeIfPresent(String.self, forKey: .ambientMode) ?? AmbientMode.auto.rawValue
         self.renderTheme = try container.decodeIfPresent(String.self, forKey: .renderTheme) ?? RenderTheme.auto.rawValue
         self.crossfadeEnabled = try container.decodeIfPresent(Bool.self, forKey: .crossfadeEnabled) ?? false
+        self.hueShiftDegrees = try container.decodeIfPresent(Float.self, forKey: .hueShiftDegrees) ?? 0.0
+        self.customBaseColorRGB = try container.decodeIfPresent([Float].self, forKey: .customBaseColorRGB)
+        self.customAccentColorRGB = try container.decodeIfPresent([Float].self, forKey: .customAccentColorRGB)
+    }
+
+    var colorAdjustment: ColorAdjustment {
+        ColorAdjustment(
+            hueShiftDegrees: hueShiftDegrees,
+            customBaseColor: Self.decodeRGB(customBaseColorRGB),
+            customAccentColor: Self.decodeRGB(customAccentColorRGB)
+        )
+    }
+
+    mutating func applyColorAdjustment(_ adjustment: ColorAdjustment) {
+        hueShiftDegrees = adjustment.hueShiftDegrees
+        customBaseColorRGB = adjustment.customBaseColor.map { [$0.r, $0.g, $0.b] }
+        customAccentColorRGB = adjustment.customAccentColor.map { [$0.r, $0.g, $0.b] }
+    }
+
+    private static func decodeRGB(_ components: [Float]?) -> RGBColor? {
+        guard let components, components.count == 3 else { return nil }
+        return RGBColor(r: components[0], g: components[1], b: components[2])
     }
 
     mutating func recordRecentClip(_ path: String, maxCount: Int = 8) {

@@ -26,6 +26,9 @@ public struct AmbientUniforms {
     public var ambientMode: UInt32 = 0
     public var hasVideo: UInt32 = 0
     public var isLightTheme: UInt32 = 0
+    public var hueShiftRadians: Float = 0.0
+    public var colorizeStrength: Float = 0.0
+    public var _pad2: SIMD2<Float> = .zero
 
     public init(
         gridSize: SIMD2<Float>,
@@ -42,7 +45,9 @@ public struct AmbientUniforms {
         ambientIntensity: Float = 1.0,
         ambientMode: UInt32 = 0,
         hasVideo: UInt32 = 0,
-        isLightTheme: UInt32 = 0
+        isLightTheme: UInt32 = 0,
+        hueShiftRadians: Float = 0.0,
+        colorizeStrength: Float = 0.0
     ) {
         self.gridSize = gridSize
         self.baseColor = baseColor
@@ -59,6 +64,8 @@ public struct AmbientUniforms {
         self.ambientMode = ambientMode
         self.hasVideo = hasVideo
         self.isLightTheme = isLightTheme
+        self.hueShiftRadians = hueShiftRadians
+        self.colorizeStrength = colorizeStrength
     }
 
     /// Convenience initializer building uniforms from an `AmbientProfile`, the
@@ -76,30 +83,35 @@ public struct AmbientUniforms {
         ambientIntensity: Float = 1.0,
         ambientMode: ResolvedAmbientMode = .nebula,
         hasVideo: Bool = false,
-        theme: ResolvedRenderTheme = .dark
+        theme: ResolvedRenderTheme = .dark,
+        colorAdjustment: ColorAdjustment = .identity
     ) {
-        let base: RGBColor
-        let accent: RGBColor
-        let edge: RGBColor
+        let rawBase: RGBColor
+        let rawAccent: RGBColor
+        let rawEdge: RGBColor
         let edgeLuminance: Float
         let particleRatio: Float
         let flow: SIMD2<Float>
 
         if let profile {
-            base = profile.baseColor
-            accent = profile.accents.first ?? profile.baseColor
-            edge = inheritedEdge?.color ?? profile.baseColor
+            rawBase = profile.baseColor
+            rawAccent = profile.accents.first ?? profile.baseColor
+            rawEdge = inheritedEdge?.color ?? profile.baseColor
             edgeLuminance = inheritedEdge?.luminance ?? 0
             particleRatio = profile.particleRatio
             flow = SIMD2<Float>(profile.flow.dx, profile.flow.dy)
         } else {
-            base = RGBColor(r: 0.03, g: 0.05, b: 0.10)
-            accent = RGBColor(r: 0.14, g: 0.30, b: 0.44)
-            edge = inheritedEdge?.color ?? .black
+            rawBase = RGBColor(r: 0.03, g: 0.05, b: 0.10)
+            rawAccent = RGBColor(r: 0.14, g: 0.30, b: 0.44)
+            rawEdge = inheritedEdge?.color ?? .black
             edgeLuminance = inheritedEdge?.luminance ?? 0
             particleRatio = 0.2
             flow = SIMD2<Float>(0.0, -0.15)
         }
+
+        let base = colorAdjustment.resolveBase(defaultColor: rawBase)
+        let accent = colorAdjustment.resolveAccent(defaultColor: rawAccent)
+        let edge = colorAdjustment.resolveEdge(defaultColor: rawEdge)
 
         self.init(
             gridSize: gridSize,
@@ -116,7 +128,9 @@ public struct AmbientUniforms {
             ambientIntensity: ambientIntensity,
             ambientMode: ambientMode.rawValue,
             hasVideo: hasVideo ? 1 : 0,
-            isLightTheme: theme.rawValue
+            isLightTheme: theme.rawValue,
+            hueShiftRadians: colorAdjustment.hueShiftRadians,
+            colorizeStrength: colorAdjustment.colorizeStrength
         )
     }
 

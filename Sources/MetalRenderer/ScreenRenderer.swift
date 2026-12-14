@@ -72,6 +72,12 @@ public final class ScreenRenderer: NSObject {
         }
     }
 
+    public var colorAdjustment: ColorAdjustment = .identity {
+        didSet {
+            if colorAdjustment != oldValue { renderSingleFrame() }
+        }
+    }
+
     /// Used by `.ambient` for the flow field and by `.main` for Ultrawide/9:16 border fill.
     public var ambientProfile: AmbientProfile? {
         didSet {
@@ -272,7 +278,8 @@ public final class ScreenRenderer: NSObject {
             ambientIntensity: ambientIntensity,
             crossfadeAlpha: cfAlpha,
             ambientMode: resolvedMode,
-            theme: resolvedTheme
+            theme: resolvedTheme,
+            colorAdjustment: colorAdjustment
         )
 
         encoder.setRenderPipelineState(context.mainPipeline)
@@ -307,7 +314,8 @@ public final class ScreenRenderer: NSObject {
             ambientIntensity: ambientIntensity,
             ambientMode: resolvedMode,
             hasVideo: videoTex != nil,
-            theme: resolvedTheme
+            theme: resolvedTheme,
+            colorAdjustment: colorAdjustment
         )
 
         encoder.setRenderPipelineState(context.ambientPipeline)

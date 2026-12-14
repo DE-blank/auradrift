@@ -28,7 +28,8 @@ public struct ASCIIUniforms {
     public var crossfadeAlpha: Float = 0.0
     public var ambientMode: UInt32 = 0
     public var isLightTheme: UInt32 = 0
-    public var _pad1: SIMD2<Float> = .zero
+    public var hueShiftRadians: Float = 0.0
+    public var colorizeStrength: Float = 0.0
 
     public init(
         viewportSize: SIMD2<Float>,
@@ -45,7 +46,8 @@ public struct ASCIIUniforms {
         ambientIntensity: Float = 1.0,
         crossfadeAlpha: Float = 0.0,
         ambientMode: ResolvedAmbientMode = .nebula,
-        theme: ResolvedRenderTheme = .dark
+        theme: ResolvedRenderTheme = .dark,
+        colorAdjustment: ColorAdjustment = .identity
     ) {
         self.viewportSize = viewportSize
         self.gridSize = gridSize
@@ -61,19 +63,23 @@ public struct ASCIIUniforms {
         self.crossfadeAlpha = crossfadeAlpha
         self.ambientMode = ambientMode.rawValue
         self.isLightTheme = theme.rawValue
+        self.hueShiftRadians = colorAdjustment.hueShiftRadians
+        self.colorizeStrength = colorAdjustment.colorizeStrength
 
         if let profile = ambientProfile {
-            let base = profile.baseColor
-            let accent = profile.accents.first ?? profile.baseColor
+            let base = colorAdjustment.resolveBase(defaultColor: profile.baseColor)
+            let accent = colorAdjustment.resolveAccent(defaultColor: profile.accents.first ?? profile.baseColor)
             self.ambientFlow = SIMD2<Float>(profile.flow.dx, profile.flow.dy)
             self.ambientBaseColor = SIMD4<Float>(base.r, base.g, base.b, 1.0)
             self.ambientAccentColor = SIMD4<Float>(accent.r, accent.g, accent.b, 1.0)
             self.ambientParticleRatio = profile.particleRatio
             self.hasAmbient = 1
         } else {
+            let fallbackBase = colorAdjustment.resolveBase(defaultColor: RGBColor(r: 0.03, g: 0.05, b: 0.10))
+            let fallbackAccent = colorAdjustment.resolveAccent(defaultColor: RGBColor(r: 0.25, g: 0.72, b: 0.85))
             self.ambientFlow = .zero
-            self.ambientBaseColor = .zero
-            self.ambientAccentColor = .zero
+            self.ambientBaseColor = SIMD4<Float>(fallbackBase.r, fallbackBase.g, fallbackBase.b, 1.0)
+            self.ambientAccentColor = SIMD4<Float>(fallbackAccent.r, fallbackAccent.g, fallbackAccent.b, 1.0)
             self.ambientParticleRatio = 0
             self.hasAmbient = 0
         }

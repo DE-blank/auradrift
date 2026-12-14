@@ -45,6 +45,10 @@ public final class MultiDisplayRenderer {
         didSet { applyTunables() }
     }
 
+    public var colorAdjustment: ColorAdjustment = .identity {
+        didSet { applyTunables() }
+    }
+
     public var crossfadeEnabled: Bool = false {
         didSet {
             videoFeed?.crossfadeEnabled = crossfadeEnabled
@@ -138,6 +142,9 @@ public final class MultiDisplayRenderer {
             }
             if renderer.renderTheme != renderTheme {
                 renderer.renderTheme = renderTheme
+            }
+            if renderer.colorAdjustment != colorAdjustment {
+                renderer.colorAdjustment = colorAdjustment
             }
             if renderer.targetFPS != fps {
                 renderer.targetFPS = fps
@@ -253,6 +260,7 @@ public final class MultiDisplayRenderer {
             renderer.ambientIntensity = ambientIntensity
             renderer.ambientMode = ambientMode
             renderer.renderTheme = renderTheme
+            renderer.colorAdjustment = colorAdjustment
             if role == .ambient {
                 renderer.inheritedDirection = node.relativePosition?.direction
             }

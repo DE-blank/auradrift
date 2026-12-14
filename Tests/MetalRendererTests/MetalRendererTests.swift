@@ -44,6 +44,7 @@ struct MetalRendererTests {
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.crossfadeAlpha) == 108)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientMode) == 112)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.isLightTheme) == 116)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.hueShiftRadians) == 120)
     }
 
     @Test
@@ -58,13 +59,8 @@ struct MetalRendererTests {
 
     @Test
     func ambientUniformsStrideMatchesMetalAlignment() {
-        // Layout: float4 = 16 B (align 16), float2 = 8 B (align 8), float = 4 B,
-        // uint32 = 4 B. Offsets: gridSize 0, baseColor 16, accentColor 32,
-        // edgeColor 48, edgeLuminance 64, particleRatio 68, flow 72, time 80,
-        // glyphCount 84, densityCount 88, edgeDirection 92, _pad 96 (full float4,
-        // offsets 96-112) -> size == stride == 112.
-        #expect(MemoryLayout<AmbientUniforms>.stride == 112)
-        #expect(MemoryLayout<AmbientUniforms>.size == 112)
+        #expect(MemoryLayout<AmbientUniforms>.stride == 128)
+        #expect(MemoryLayout<AmbientUniforms>.size == 128)
     }
 
     @Test
@@ -82,6 +78,29 @@ struct MetalRendererTests {
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.ambientMode) == 100)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.hasVideo) == 104)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.isLightTheme) == 108)
+        #expect(MemoryLayout<AmbientUniforms>.offset(of: \.hueShiftRadians) == 112)
+    }
+
+    @Test
+    func colorAdjustmentHueRotationAndOverrides() {
+        let red = RGBColor(r: 1.0, g: 0.0, b: 0.0)
+        // 0 degrees is identity
+        let same = ColorAdjustment.rotateHue(red, radians: 0)
+        #expect(same == red)
+        // 120 degrees shifts red toward green
+        let shifted = ColorAdjustment.rotateHue(red, radians: Float.pi * 2.0 / 3.0)
+        #expect(shifted.g > 0.85)
+        #expect(shifted.r < 0.15)
+        // Custom override takes precedence over hue shift
+        let custom = RGBColor(r: 0.2, g: 0.4, b: 0.9)
+        let adj = ColorAdjustment(hueShiftDegrees: 120, customAccentColor: custom)
+        #expect(adj.resolveAccent(defaultColor: red) == custom)
+        #expect(adj.resolveBase(defaultColor: red).g > 0.85)
+        #expect(adj.colorizeStrength > 0.8)
+        // Desaturated/white clip still produces a vivid accent when shifted
+        let white = RGBColor(r: 0.95, g: 0.95, b: 0.95)
+        let shiftedWhite = ColorAdjustment(hueShiftDegrees: 90).resolveAccent(defaultColor: white)
+        #expect(ColorAdjustment.saturation(of: shiftedWhite) > 0.7)
     }
 
     @Test

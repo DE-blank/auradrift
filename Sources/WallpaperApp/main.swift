@@ -132,10 +132,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 targetFPS: initialFPS,
                 edgeThreshold: initialEdge
             )
+            let initialColorAdjustment = settings.colorAdjustment
             renderer.ambientIntensity = initialAmbient
             renderer.ambientMode = initialAmbientMode
             renderer.renderTheme = initialRenderTheme
             renderer.crossfadeEnabled = initialCrossfade
+            renderer.colorAdjustment = initialColorAdjustment
             self.renderer = renderer
         } catch {
             fputs("[WallpaperApp] Failed to start renderer: \(error)\n", stderr)
@@ -163,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ambientMode: initialAmbientMode,
             renderTheme: initialRenderTheme,
             crossfadeEnabled: initialCrossfade,
+            colorAdjustment: settings.colorAdjustment,
             powerState: powerObserver.currentState
         )
 
@@ -210,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ambientMode: AmbientMode,
         renderTheme: RenderTheme,
         crossfadeEnabled: Bool,
+        colorAdjustment: ColorAdjustment,
         powerState: PowerState
     ) {
         let vm = WallpaperViewModel(
@@ -223,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ambientMode: ambientMode,
             renderTheme: renderTheme,
             crossfadeEnabled: crossfadeEnabled,
+            colorAdjustment: colorAdjustment,
             powerState: powerState
         )
 
@@ -275,6 +280,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.renderer?.crossfadeEnabled = enabled
             self.settings.crossfadeEnabled = enabled
+            AppSettingsStore.save(self.settings)
+        }
+        vm.onColorAdjustmentChanged = { [weak self] adjustment in
+            guard let self else { return }
+            self.renderer?.colorAdjustment = adjustment
+            self.settings.applyColorAdjustment(adjustment)
             AppSettingsStore.save(self.settings)
         }
         vm.onTogglePause = { [weak self] in

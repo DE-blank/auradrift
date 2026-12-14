@@ -11,6 +11,7 @@ A native macOS live wallpaper engine built with Metal and SwiftUI. It renders lo
   - **Mirror-Warp:** Stretches and softly blurs the video edges onto adjacent displays for an uninterrupted panoramic transition.
   - **Auto:** Chooses between Nebula and Mirror-Warp based on the clip's average luminance (with an active indicator in the menu bar).
 - **Dark, Light, and Auto Themes:** Switch manually between Dark and Light (`Luminous Tinted-Cell`) rendering or use **Auto**, which adapts to the clip's brightness and displays the active choice.
+- **Live Color Shift & Custom Palette:** Rotate hues across the entire ASCII video and secondary displays using a clip-anchored color-spectrum slider (with smart colorization for desaturated/monochrome clips), or override the **Base** and **Accent** palette colors directly.
 - **Smooth Loop Crossfade:** Optionally blends the final frames of a clip into the opening frames to hide hard loop cuts.
 - **Menu-Bar Library & Gallery:** Runs as a lightweight menu-bar agent (`LSUIElement`, no Dock icon) with live sliders, a 16:9 clip preview, a recent-clips list with thumbnails, a watched library folder with a visual gallery window, and **Launch at Login** support.
 - **Adaptive Power Management (`PowerGuard`):** Targets 20 fps on AC power and 12 fps on battery, freezes on a static frame (`0 fps`) in Low Power Mode, and pauses rendering when a display is covered by fullscreen windows or the screen is locked.
@@ -67,6 +68,7 @@ Available flags:
    - **ASCII Resolution** (`120`–`1600` cols): Controls glyph size and detail.
    - **Outline Strength** (`0 %`–`100 %`): Controls Sobel edge emphasis.
    - **Ambient Intensity** (`0 %`–`150 %`): Adjusts brightness on secondary displays.
+   - **Color Shift & Base/Accent:** Click or drag along the clip-anchored spectrum bar to recolor video and ambient displays together, override **Base** / **Accent** colors, or click Reset (`↺`) to restore the original clip palette.
    - **Appearance (Light / Dark):** `Auto`, `Dark`, or `Light`.
    - **Ambient Mode:** `Auto`, `Nebula`, or `Mirror-Warp`.
    - **Smooth Loop Crossfade:** Blends clip loop boundaries.

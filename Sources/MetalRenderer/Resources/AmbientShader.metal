@@ -3,9 +3,8 @@ using namespace metal;
 
 // Byte-for-byte compatible with `AmbientUniforms` in AmbientUniforms.swift.
 // Metal aligns float4 to 16 B, float2 to 8 B, float/uint to 4 B.
-// `ambientIntensity` + `ambientMode` + `hasVideo` + `isLightTheme` occupy offsets
-// 96–112, so the struct size lands exactly on its 16 B alignment:
-// size == stride == 112.
+// `hueShiftRadians` + padding occupy offsets 112–128, so the struct size lands
+// cleanly on its 16 B alignment: size == stride == 128.
 struct AmbientUniforms {
     float2 gridSize;
     float4 baseColor;
@@ -22,6 +21,9 @@ struct AmbientUniforms {
     uint32_t ambientMode;
     uint32_t hasVideo;
     uint32_t isLightTheme;
+    float hueShiftRadians;
+    float colorizeStrength;
+    float2 _pad2;
 };
 
 struct VertexOut {
@@ -37,6 +39,45 @@ vertex VertexOut vertex_ambient(uint vertexID [[vertex_id]]) {
     // Flip Y so uv (0,0) is top-left and (1,1) is bottom-right.
     out.uv = float2(pos.x, 1.0 - pos.y);
     return out;
+}
+
+static inline float3 rotateHue(float3 color, float angle) {
+    if (abs(angle) < 0.0001) {
+        return color;
+    }
+    const float3 k = float3(0.57735027);
+    float cosA = cos(angle);
+    float sinA = sin(angle);
+    float3 rotated = color * cosA + cross(k, color) * sinA + k * dot(k, color) * (1.0 - cosA);
+    return clamp(rotated, 0.0, 1.0);
+}
+
+static inline float3 applyColorAdjustment(
+    float3 color,
+    float hueShiftRadians,
+    float3 baseTint,
+    float3 accentTint,
+    float colorizeStrength
+) {
+    float3 rotated = rotateHue(color, hueShiftRadians);
+    if (colorizeStrength <= 0.001) {
+        return rotated;
+    }
+
+    float accentPeak = max(max(accentTint.r, accentTint.g), max(accentTint.b, 0.001));
+    float3 normAccent = accentTint / accentPeak;
+
+    float y = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float maxC = max(color.r, max(color.g, color.b));
+    float minC = min(color.r, min(color.g, color.b));
+    float sat = (maxC > 0.001) ? ((maxC - minC) / maxC) : 0.0;
+
+    float3 duotone = mix(baseTint * (y * 1.45), normAccent * y, smoothstep(0.05, 0.72, y));
+    float blendAmount = clamp(colorizeStrength * (1.0 - sat * 0.60), 0.0, 0.95);
+    if (colorizeStrength > 0.80) {
+        blendAmount = max(blendAmount, 0.78);
+    }
+    return clamp(mix(rotated, duotone, blendAmount), 0.0, 1.0);
 }
 
 static inline float hash21(float2 p) {
@@ -128,7 +169,7 @@ fragment float4 fragment_ambient(
         float3 c2 = videoTex.sample(mirrorSampler, sampleUV + float2( spread.x, 0.0)).rgb;
         float3 c3 = videoTex.sample(mirrorSampler, sampleUV + float2(0.0, -spread.y)).rgb;
         float3 c4 = videoTex.sample(mirrorSampler, sampleUV + float2(0.0,  spread.y)).rgb;
-        float3 blurred = (c0 + c1 + c2 + c3 + c4) * 0.2;
+        float3 blurred = applyColorAdjustment((c0 + c1 + c2 + c3 + c4) * 0.2, u.hueShiftRadians, u.baseColor.rgb, u.accentColor.rgb, u.colorizeStrength);
 
         if (u.isLightTheme != 0u) {
             float3 fg = clamp(blurred * (0.78 * intensityScale), 0.0, 1.0);

@@ -21,7 +21,8 @@ struct ASCIIUniforms {
     float crossfadeAlpha;
     uint32_t ambientMode;
     uint32_t isLightTheme;
-    float2 _pad1;
+    float hueShiftRadians;
+    float colorizeStrength;
 };
 
 struct VertexOut {
@@ -41,6 +42,45 @@ vertex VertexOut vertex_main(uint vertexID [[vertex_id]]) {
 
 static inline float luma(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+static inline float3 rotateHue(float3 color, float angle) {
+    if (abs(angle) < 0.0001) {
+        return color;
+    }
+    const float3 k = float3(0.57735027);
+    float cosA = cos(angle);
+    float sinA = sin(angle);
+    float3 rotated = color * cosA + cross(k, color) * sinA + k * dot(k, color) * (1.0 - cosA);
+    return clamp(rotated, 0.0, 1.0);
+}
+
+static inline float3 applyColorAdjustment(
+    float3 color,
+    float hueShiftRadians,
+    float3 baseTint,
+    float3 accentTint,
+    float colorizeStrength
+) {
+    float3 rotated = rotateHue(color, hueShiftRadians);
+    if (colorizeStrength <= 0.001) {
+        return rotated;
+    }
+
+    float accentPeak = max(max(accentTint.r, accentTint.g), max(accentTint.b, 0.001));
+    float3 normAccent = accentTint / accentPeak;
+
+    float y = luma(color);
+    float maxC = max(color.r, max(color.g, color.b));
+    float minC = min(color.r, min(color.g, color.b));
+    float sat = (maxC > 0.001) ? ((maxC - minC) / maxC) : 0.0;
+
+    float3 duotone = mix(baseTint * (y * 1.45), normAccent * y, smoothstep(0.05, 0.72, y));
+    float blendAmount = clamp(colorizeStrength * (1.0 - sat * 0.60), 0.0, 0.95);
+    if (colorizeStrength > 0.80) {
+        blendAmount = max(blendAmount, 0.78);
+    }
+    return clamp(mix(rotated, duotone, blendAmount), 0.0, 1.0);
 }
 
 static inline float3 sampleVideo(texture2d<float> tex, sampler s, float2 uv) {
@@ -153,6 +193,7 @@ static inline void computeMirrorWarpBorder(
         float3 cf = crossfadeTex.sample(mirrorSampler, sampleUV).rgb;
         blurred = mix(blurred, cf, clamp(u.crossfadeAlpha, 0.0, 1.0));
     }
+    blurred = applyColorAdjustment(blurred, u.hueShiftRadians, u.ambientBaseColor.rgb, u.ambientAccentColor.rgb, u.colorizeStrength);
 
     if (u.isLightTheme != 0u) {
         float edgeBlend = smoothstep(0.0, 0.25, distOutside);
@@ -267,7 +308,7 @@ fragment float4 fragment_main(
         float spark = smoothstep(0.96, 1.0, 1.0 - abs(drop - 0.5) * 2.0) * 0.65;
         float intensity = clamp(wave * 0.25 + spark, 0.0, 1.0);
         glyphIndex = min(uint(intensity * float(u.densityCount - 1)), u.densityCount - 1);
-        cellColor = mix(float3(0.08, 0.14, 0.22), float3(0.35, 0.85, 0.78), intensity);
+        cellColor = applyColorAdjustment(mix(float3(0.08, 0.14, 0.22), float3(0.35, 0.85, 0.78), intensity), u.hueShiftRadians, u.ambientBaseColor.rgb, u.ambientAccentColor.rgb, u.colorizeStrength);
         if (u.isLightTheme != 0u) {
             cellBg = cellColor * 0.32;
         }
@@ -290,7 +331,7 @@ fragment float4 fragment_main(
                 float mwEnergy = 0.0;
                 computeMirrorWarpBorder(cellIdx, videoUV, distOutside, bgColor, u, videoTex, crossfadeTex, mirrorSampler, glyphIndex, cellColor, cellBg, mwEnergy);
             } else {
-                float3 edgeRGB = sampleBlurredVideoEdge(videoTex, crossfadeTex, texSampler, videoUV, 0.025 + distOutside * 0.08, u.crossfadeAlpha);
+                float3 edgeRGB = applyColorAdjustment(sampleBlurredVideoEdge(videoTex, crossfadeTex, texSampler, videoUV, 0.025 + distOutside * 0.08, u.crossfadeAlpha), u.hueShiftRadians, u.ambientBaseColor.rgb, u.ambientAccentColor.rgb, u.colorizeStrength);
                 float bleedWeight = exp(-distOutside * 7.5) * smoothstep(0.38, 0.0, distOutside);
                 float bleedGain = (u.isLightTheme != 0u) ? 1.05 : 0.85;
                 float3 bleedRGB = edgeRGB * bleedWeight * bleedGain;
@@ -341,7 +382,7 @@ fragment float4 fragment_main(
             float tc = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(0.0,       -stepUV.y), u.crossfadeAlpha));
             float tr = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2( stepUV.x, -stepUV.y), u.crossfadeAlpha));
             float ml = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(-stepUV.x,  0.0),       u.crossfadeAlpha));
-            float3 centerRGB = sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV, u.crossfadeAlpha);
+            float3 centerRGB = applyColorAdjustment(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV, u.crossfadeAlpha), u.hueShiftRadians, u.ambientBaseColor.rgb, u.ambientAccentColor.rgb, u.colorizeStrength);
             float mc = luma(centerRGB);
             float mr = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2( stepUV.x,  0.0),       u.crossfadeAlpha));
             float bl = luma(sampleBlendedVideo(videoTex, crossfadeTex, texSampler, videoUV + float2(-stepUV.x,  stepUV.y), u.crossfadeAlpha));
@@ -365,7 +406,7 @@ fragment float4 fragment_main(
                     computeMirrorWarpBorder(cellIdx, videoUV, 0.0, bgColor, u, videoTex, crossfadeTex, mirrorSampler, mwGlyph, borderColor, borderBg, borderEnergy);
                 } else {
                     float bleedGain = (u.isLightTheme != 0u) ? 1.05 : 0.85;
-                    float3 bleedRGB = sampleBlurredVideoEdge(videoTex, crossfadeTex, texSampler, videoUV, 0.025, u.crossfadeAlpha) * bleedGain;
+                    float3 bleedRGB = applyColorAdjustment(sampleBlurredVideoEdge(videoTex, crossfadeTex, texSampler, videoUV, 0.025, u.crossfadeAlpha), u.hueShiftRadians, u.ambientBaseColor.rgb, u.ambientAccentColor.rgb, u.colorizeStrength) * bleedGain;
                     if (u.hasAmbient != 0) {
                         uint ambientGlyph = 0;
                         float3 ambientColor = float3(0.0);
