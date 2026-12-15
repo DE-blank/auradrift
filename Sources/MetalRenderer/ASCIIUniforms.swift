@@ -1,13 +1,14 @@
 import Foundation
 import simd
 
+import AudioReactivity
 import ClipAnalysis
 
 /// Byte-aligned uniform buffer matching `ASCIIUniforms` in `ASCIIShader.metal`.
 ///
 /// Layout assumptions (identical in Swift and MSL): `float4`/`SIMD4<Float>` = 16 B
 /// aligned to 16 B, `float2`/`SIMD2<Float>` = 8 B aligned to 8 B, `Float` = 4 B,
-/// `UInt32` = 4 B. Total size == stride == 128.
+/// `UInt32` = 4 B. Total size == stride == 160.
 public struct ASCIIUniforms {
     public var viewportSize: SIMD2<Float>
     public var gridSize: SIMD2<Float>
@@ -30,6 +31,10 @@ public struct ASCIIUniforms {
     public var isLightTheme: UInt32 = 0
     public var hueShiftRadians: Float = 0.0
     public var colorizeStrength: Float = 0.0
+    public var audioCloud: SIMD4<Float> = .zero
+    public var cloudPhase: Float = 0.0
+    public var _padAudio0: Float = 0.0
+    public var _padAudio1: SIMD2<Float> = .zero
 
     public init(
         viewportSize: SIMD2<Float>,
@@ -47,7 +52,9 @@ public struct ASCIIUniforms {
         crossfadeAlpha: Float = 0.0,
         ambientMode: ResolvedAmbientMode = .nebula,
         theme: ResolvedRenderTheme = .dark,
-        colorAdjustment: ColorAdjustment = .identity
+        colorAdjustment: ColorAdjustment = .identity,
+        audioSignal: AudioCloudSignal = .zero,
+        cloudPhase: Float? = nil
     ) {
         self.viewportSize = viewportSize
         self.gridSize = gridSize
@@ -65,6 +72,11 @@ public struct ASCIIUniforms {
         self.isLightTheme = theme.rawValue
         self.hueShiftRadians = colorAdjustment.hueShiftRadians
         self.colorizeStrength = colorAdjustment.colorizeStrength
+        let isNebula = (ambientMode == .nebula)
+        self.audioCloud = isNebula ? audioSignal.simd4 : .zero
+        self.cloudPhase = isNebula ? (cloudPhase ?? time) : time
+        self._padAudio0 = 0.0
+        self._padAudio1 = .zero
 
         if let profile = ambientProfile {
             let base = colorAdjustment.resolveBase(defaultColor: profile.baseColor)

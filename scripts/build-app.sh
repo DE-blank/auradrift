@@ -63,7 +63,9 @@ TMPDIR=/tmp CLANG_MODULE_CACHE_PATH=/tmp/clang-cache swiftc \
   -parse-as-library "$EMPTY_SWIFT" \
   -Xlinker -bundle \
   -Xlinker -force_load -Xlinker "$SAVER_ARCHIVE_PATH" \
+  -framework Accelerate \
   -framework AppKit \
+  -framework CoreAudio \
   -framework Metal \
   -framework MetalKit \
   -framework QuartzCore \
@@ -152,6 +154,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Auradrift analyzes system audio in real time to make Nebula clouds react to your music.</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 </dict>

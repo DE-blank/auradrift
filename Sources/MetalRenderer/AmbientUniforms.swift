@@ -1,15 +1,15 @@
 import Foundation
 import simd
 
+import AudioReactivity
 import ClipAnalysis
 
 /// Byte-aligned uniform buffer matching `AmbientUniforms` in `AmbientShader.metal`.
 ///
 /// Layout assumptions (identical in Swift and MSL): `float4`/`SIMD4<Float>` = 16 B
 /// aligned to 16 B, `float2`/`SIMD2<Float>` = 8 B aligned to 8 B, `Float` = 4 B,
-/// `UInt32` = 4 B. `ambientIntensity` + `ambientMode` + `hasVideo` + `_pad1` occupy offsets
-/// 96–112, so the struct size lands exactly on its 16 B alignment:
-/// `size == stride == 112`.
+/// `UInt32` = 4 B. `cloudPhase` + `_padAudio` occupy offsets 120–128 and
+/// `audioCloud` occupies offsets 128–144, so `size == stride == 144`.
 public struct AmbientUniforms {
     public var gridSize: SIMD2<Float>
     public var baseColor: SIMD4<Float>
@@ -28,7 +28,9 @@ public struct AmbientUniforms {
     public var isLightTheme: UInt32 = 0
     public var hueShiftRadians: Float = 0.0
     public var colorizeStrength: Float = 0.0
-    public var _pad2: SIMD2<Float> = .zero
+    public var cloudPhase: Float = 0.0
+    public var _padAudio: Float = 0.0
+    public var audioCloud: SIMD4<Float> = .zero
 
     public init(
         gridSize: SIMD2<Float>,
@@ -47,7 +49,9 @@ public struct AmbientUniforms {
         hasVideo: UInt32 = 0,
         isLightTheme: UInt32 = 0,
         hueShiftRadians: Float = 0.0,
-        colorizeStrength: Float = 0.0
+        colorizeStrength: Float = 0.0,
+        cloudPhase: Float? = nil,
+        audioCloud: SIMD4<Float> = .zero
     ) {
         self.gridSize = gridSize
         self.baseColor = baseColor
@@ -66,6 +70,9 @@ public struct AmbientUniforms {
         self.isLightTheme = isLightTheme
         self.hueShiftRadians = hueShiftRadians
         self.colorizeStrength = colorizeStrength
+        self.cloudPhase = cloudPhase ?? time
+        self._padAudio = 0.0
+        self.audioCloud = audioCloud
     }
 
     /// Convenience initializer building uniforms from an `AmbientProfile`, the
@@ -84,7 +91,9 @@ public struct AmbientUniforms {
         ambientMode: ResolvedAmbientMode = .nebula,
         hasVideo: Bool = false,
         theme: ResolvedRenderTheme = .dark,
-        colorAdjustment: ColorAdjustment = .identity
+        colorAdjustment: ColorAdjustment = .identity,
+        cloudPhase: Float? = nil,
+        audioSignal: AudioCloudSignal = .zero
     ) {
         let rawBase: RGBColor
         let rawAccent: RGBColor
@@ -113,6 +122,11 @@ public struct AmbientUniforms {
         let accent = colorAdjustment.resolveAccent(defaultColor: rawAccent)
         let edge = colorAdjustment.resolveEdge(defaultColor: rawEdge)
 
+        // Audio reactivity is strictly restricted to Nebula mode.
+        let isNebula = (ambientMode == .nebula)
+        let effectiveAudio = isNebula ? audioSignal.simd4 : .zero
+        let effectivePhase = isNebula ? (cloudPhase ?? time) : time
+
         self.init(
             gridSize: gridSize,
             baseColor: Self.color(base),
@@ -130,7 +144,9 @@ public struct AmbientUniforms {
             hasVideo: hasVideo ? 1 : 0,
             isLightTheme: theme.rawValue,
             hueShiftRadians: colorAdjustment.hueShiftRadians,
-            colorizeStrength: colorAdjustment.colorizeStrength
+            colorizeStrength: colorAdjustment.colorizeStrength,
+            cloudPhase: effectivePhase,
+            audioCloud: effectiveAudio
         )
     }
 

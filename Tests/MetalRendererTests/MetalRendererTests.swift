@@ -1,3 +1,4 @@
+import AudioReactivity
 import ClipAnalysis
 import CoreGraphics
 import DisplayTopology
@@ -35,8 +36,8 @@ struct MetalRendererTests {
 
     @Test
     func uniformsStrideMatchesMetalAlignment() {
-        #expect(MemoryLayout<ASCIIUniforms>.stride == 128)
-        #expect(MemoryLayout<ASCIIUniforms>.size == 128)
+        #expect(MemoryLayout<ASCIIUniforms>.stride == 160)
+        #expect(MemoryLayout<ASCIIUniforms>.size == 160)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientFlow) == 56)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientBaseColor) == 64)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientAccentColor) == 80)
@@ -47,6 +48,49 @@ struct MetalRendererTests {
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.ambientMode) == 112)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.isLightTheme) == 116)
         #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.hueShiftRadians) == 120)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.audioCloud) == 128)
+        #expect(MemoryLayout<ASCIIUniforms>.offset(of: \.cloudPhase) == 144)
+    }
+
+    @Test
+    func audioCloudUniformsOnlyApplyInNebulaMode() {
+        let hotAudio = AudioCloudSignal(kickDrive: 0.9, macroEnergy: 0.7, subPulse: 0.8, isActive: true)
+
+        let nebulaMain = ASCIIUniforms(
+            viewportSize: SIMD2<Float>(1920, 1080),
+            gridSize: SIMD2<Float>(160, 45),
+            videoScale: SIMD2<Float>(1, 1),
+            videoOffset: .zero,
+            glyphCount: 14,
+            densityCount: 10,
+            hasVideo: 1,
+            edgeThreshold: 0.18,
+            contrastBoost: 1.15,
+            time: 1.0,
+            ambientMode: .nebula,
+            audioSignal: hotAudio,
+            cloudPhase: 2.5
+        )
+        #expect(nebulaMain.audioCloud.x > 0.8)
+        #expect(nebulaMain.cloudPhase == 2.5)
+
+        let mirrorMain = ASCIIUniforms(
+            viewportSize: SIMD2<Float>(1920, 1080),
+            gridSize: SIMD2<Float>(160, 45),
+            videoScale: SIMD2<Float>(1, 1),
+            videoOffset: .zero,
+            glyphCount: 14,
+            densityCount: 10,
+            hasVideo: 1,
+            edgeThreshold: 0.18,
+            contrastBoost: 1.15,
+            time: 1.0,
+            ambientMode: .mirrorWarp,
+            audioSignal: hotAudio,
+            cloudPhase: 2.5
+        )
+        #expect(mirrorMain.audioCloud == .zero)
+        #expect(mirrorMain.cloudPhase == 1.0)
     }
 
     @Test
@@ -61,8 +105,8 @@ struct MetalRendererTests {
 
     @Test
     func ambientUniformsStrideMatchesMetalAlignment() {
-        #expect(MemoryLayout<AmbientUniforms>.stride == 128)
-        #expect(MemoryLayout<AmbientUniforms>.size == 128)
+        #expect(MemoryLayout<AmbientUniforms>.stride == 144)
+        #expect(MemoryLayout<AmbientUniforms>.size == 144)
     }
 
     @Test
@@ -81,6 +125,8 @@ struct MetalRendererTests {
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.hasVideo) == 104)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.isLightTheme) == 108)
         #expect(MemoryLayout<AmbientUniforms>.offset(of: \.hueShiftRadians) == 112)
+        #expect(MemoryLayout<AmbientUniforms>.offset(of: \.cloudPhase) == 120)
+        #expect(MemoryLayout<AmbientUniforms>.offset(of: \.audioCloud) == 128)
     }
 
     @Test

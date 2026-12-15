@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
+import AudioReactivity
 import ClipAnalysis
 import DisplayTopology
 import LockScreenSupport
@@ -99,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let initialAmbientMode = AmbientMode(rawValue: settings.ambientMode) ?? .auto
         let initialRenderTheme = RenderTheme(rawValue: settings.renderTheme) ?? .auto
         let initialCrossfade = settings.crossfadeEnabled
+        let initialAudioReactive = settings.audioReactivityEnabled
+        let initialAudioFPSBoost = AudioFPSBoostMode(rawValue: settings.audioFPSBoostMode) ?? .autoAC
 
         let initialFolderURL: URL?
         let initialFolderClips: [URL]
@@ -144,6 +147,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             renderer.renderTheme = initialRenderTheme
             renderer.crossfadeEnabled = initialCrossfade
             renderer.colorAdjustment = initialColorAdjustment
+            renderer.audioFPSBoostMode = initialAudioFPSBoost
+            renderer.audioReactivityEnabled = initialAudioReactive
+            renderer.onAudioStateChanged = { [weak self] status, isPlaying, effectiveFPS in
+                guard let self else { return }
+                self.viewModel?.audioTapStatus = status
+                self.viewModel?.isAudioPlaying = isPlaying
+                self.viewModel?.effectiveFPSConfig = effectiveFPS
+                self.syncDisplayDecisions()
+            }
             self.renderer = renderer
 
             let lockScreenSync = LockScreenWallpaperSync(
@@ -196,6 +208,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             crossfadeEnabled: initialCrossfade,
             colorAdjustment: settings.colorAdjustment,
             lockScreenMode: initialLockScreenMode,
+            audioReactivityEnabled: initialAudioReactive,
+            audioFPSBoostMode: initialAudioFPSBoost,
+            audioTapStatus: renderer?.audioTapStatus ?? .inactive,
+            effectiveFPSConfig: renderer?.effectiveFPSConfig ?? AudioFPSPolicy.EffectiveFPS(acFPS: initialFPS, batteryFPS: min(12, initialFPS), isBoostedOnAC: false, isBoostedOnBattery: false),
             powerState: powerObserver.currentState
         )
 
@@ -248,6 +264,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         crossfadeEnabled: Bool,
         colorAdjustment: ColorAdjustment,
         lockScreenMode: LockScreenMode,
+        audioReactivityEnabled: Bool,
+        audioFPSBoostMode: AudioFPSBoostMode,
+        audioTapStatus: SystemAudioTap.Status,
+        effectiveFPSConfig: AudioFPSPolicy.EffectiveFPS,
         powerState: PowerState
     ) {
         let vm = WallpaperViewModel(
@@ -263,6 +283,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             crossfadeEnabled: crossfadeEnabled,
             colorAdjustment: colorAdjustment,
             lockScreenMode: lockScreenMode,
+            audioReactivityEnabled: audioReactivityEnabled,
+            audioFPSBoostMode: audioFPSBoostMode,
+            audioTapStatus: audioTapStatus,
+            effectiveFPSConfig: effectiveFPSConfig,
             screenSaverStatus: ScreenSaverInstaller.currentStatus(),
             powerState: powerState
         )
@@ -324,6 +348,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppSettingsStore.save(self.settings)
             self.syncLockScreen(debounced: true)
         }
+        vm.onAudioReactivityChanged = { [weak self] enabled in
+            guard let self else { return }
+            self.renderer?.audioReactivityEnabled = enabled
+            self.settings.audioReactivityEnabled = enabled
+            AppSettingsStore.save(self.settings)
+        }
+        vm.onAudioFPSBoostModeChanged = { [weak self] mode in
+            guard let self else { return }
+            self.renderer?.audioFPSBoostMode = mode
+            self.settings.audioFPSBoostMode = mode.rawValue
+            AppSettingsStore.save(self.settings)
+        }
         vm.onColorAdjustmentChanged = { [weak self] adjustment in
             guard let self else { return }
             self.renderer?.colorAdjustment = adjustment
@@ -376,37 +412,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusItem = item
     }
 
-    /// Minimalist halftone dot-and-dash wave template icon matching the Auradrift app icon.
+    /// High-contrast menu-bar template icon (rounded frame + bold Auradrift wave + crisp dots)
+    /// so it stays clearly legible against busy or translucent wallpapers in both Light and Dark menu bars.
     private static func makeMenuBarIcon() -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
-            let cols = 7
-            let startX: CGFloat = 2.0
-            let stepX: CGFloat = 2.33
-            let rowStep: CGFloat = 2.55
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
 
-            for col in 0..<cols {
-                let t = Double(col) / Double(cols - 1)
-                let x = startX + CGFloat(col) * stepX
-                let centerY: CGFloat = 9.0 + CGFloat(sin(t * .pi * 2.0 + 0.35) * 2.75)
-                let edgeFade: CGFloat = (col == 0 || col == cols - 1) ? 0.65 : 1.0
+            // Crisp rounded-square badge frame (15x15 centered in 18x18)
+            let frameRect = NSRect(x: 1.5, y: 1.5, width: 15.0, height: 15.0)
+            let framePath = NSBezierPath(roundedRect: frameRect, xRadius: 3.6, yRadius: 3.6)
+            framePath.lineWidth = 1.35
+            framePath.stroke()
 
-                for row in -1...1 {
-                    let y = centerY + CGFloat(row) * rowStep
-                    let isCore = (row == 0)
-                    let alpha: CGFloat = (isCore ? 1.0 : 0.58) * edgeFade
-                    NSColor.labelColor.withAlphaComponent(alpha).setFill()
-
-                    // Alternate crisp dots and micro-dashes along the wave (matching the app icon)
-                    if isCore && (col == 2 || col == 4) {
-                        let rect = NSRect(x: x - 1.1, y: y - 0.62, width: 2.2, height: 1.24)
-                        NSBezierPath(roundedRect: rect, xRadius: 0.62, yRadius: 0.62).fill()
-                    } else {
-                        let d: CGFloat = isCore ? (1.55 * (edgeFade < 1 ? 0.85 : 1.0)) : 1.05
-                        let rect = NSRect(x: x - d * 0.5, y: y - d * 0.5, width: d, height: d)
-                        NSBezierPath(ovalIn: rect).fill()
-                    }
+            // Bold continuous Auradrift sine wave across the badge
+            let wavePath = NSBezierPath()
+            let steps = 24
+            for i in 0...steps {
+                let t = CGFloat(i) / CGFloat(steps)
+                let x = 3.8 + t * 10.4
+                let y = 9.0 + sin(t * .pi * 2.0 + 0.25) * 2.6
+                if i == 0 {
+                    wavePath.move(to: NSPoint(x: x, y: y))
+                } else {
+                    wavePath.line(to: NSPoint(x: x, y: y))
                 }
+            }
+            wavePath.lineWidth = 1.85
+            wavePath.lineCapStyle = .round
+            wavePath.lineJoinStyle = .round
+            wavePath.stroke()
+
+            // Two crisp accent dots (ASCII/halftone nod) at the wave crests
+            let dots = [
+                NSPoint(x: 6.4, y: 5.2),
+                NSPoint(x: 11.6, y: 12.8)
+            ]
+            for center in dots {
+                let d: CGFloat = 1.75
+                let rect = NSRect(x: center.x - d * 0.5, y: center.y - d * 0.5, width: d, height: d)
+                NSBezierPath(ovalIn: rect).fill()
             }
             return true
         }
@@ -595,6 +641,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            let activeScreen = button.window?.screen ?? NSScreen.main
+            let visibleHeight = activeScreen?.visibleFrame.height ?? 800
+            viewModel?.maxPopoverHeight = min(max(floor(visibleHeight * 0.80), 420), 860)
             viewModel?.screenSaverStatus = ScreenSaverInstaller.currentStatus()
             syncDisplayDecisions()
             NSApp.activate(ignoringOtherApps: true)

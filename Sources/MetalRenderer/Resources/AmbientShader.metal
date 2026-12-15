@@ -3,8 +3,8 @@ using namespace metal;
 
 // Byte-for-byte compatible with `AmbientUniforms` in AmbientUniforms.swift.
 // Metal aligns float4 to 16 B, float2 to 8 B, float/uint to 4 B.
-// `hueShiftRadians` + padding occupy offsets 112–128, so the struct size lands
-// cleanly on its 16 B alignment: size == stride == 128.
+// `cloudPhase` + `_padAudio` occupy offsets 120–128 and `audioCloud` occupies
+// offsets 128–144, so size == stride == 144.
 struct AmbientUniforms {
     float2 gridSize;
     float4 baseColor;
@@ -23,7 +23,9 @@ struct AmbientUniforms {
     uint32_t isLightTheme;
     float hueShiftRadians;
     float colorizeStrength;
-    float2 _pad2;
+    float cloudPhase;
+    float _padAudio;
+    float4 audioCloud; // x = kickDrive, y = macroEnergy, z = subPulse, w = active
 };
 
 struct VertexOut {
@@ -81,9 +83,9 @@ static inline float3 applyColorAdjustment(
 }
 
 static inline float hash21(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 // Smooth 2D value noise from bilinearly interpolated hashed corners.
@@ -186,19 +188,39 @@ fragment float4 fragment_ambient(
             glyphIndex = min(uint(scaled), maxIdx);
         }
     } else {
-        // --- Domain-warped fBM mist + breathing embers ---
-        float mistRaw = fbm(p + warp * 1.45);
-        float mist = smoothstep(0.18, 0.85, mistRaw);
-        float wispRaw = fbm(p * 1.85 + warp * 1.75 - float2(u.time * 0.04, 0.0));
-        float wisp = smoothstep(0.30, 0.85, wispRaw);
-        float mistIntensity = clamp(mist * 0.62 + wisp * 0.45, 0.0, 1.0);
+        // --- Domain-warped fBM mist (audio-reactive clouds) + calm breathing embers ---
+        float macroEnergy = u.audioCloud.y;
 
+        // NEVER scale `flowVec` by a live audio value before multiplying by `cloudTime`!
+        // `u.cloudPhase` is smoothly forward-integrated on the CPU (equals `u.time` when audio is off).
+        float cloudTime = u.cloudPhase;
+        float2 cloudP = worldP - flowVec * cloudTime * 0.35;
+        float2 cloudWarp = float2(
+            fbm(cloudP + float2(0.0, cloudTime * 0.06)),
+            fbm(cloudP + float2(5.2, 1.3) - cloudTime * 0.05)
+        );
+
+        float mistRaw = fbm(cloudP + cloudWarp * 1.45);
+        float mist = smoothstep(0.18, 0.85, mistRaw);
+        float wispRaw = fbm(cloudP * 1.85 + cloudWarp * 1.75 - float2(cloudTime * 0.04, 0.0));
+        float wisp = smoothstep(0.30, 0.85, wispRaw);
+        // Break vs. drop fullness ONLY via slow ~1s macroEnergy (no fast global brightness jump
+        // that would cause dithered ASCII cells / stars to flash synchronously on kicks).
+        // Fast 200+ BPM kicks drive pure forward cloud flow via `u.cloudPhase`.
+        float cloudGain = 1.0 + macroEnergy * 0.22;
+        float mistIntensity = clamp((mist * 0.62 + wisp * 0.45) * cloudGain, 0.0, 1.0);
+
+        // Stars / embers: independent random phase & speed per star for organic twinkling
+        // (avoids the correlated-seed bug where `cellSeed >= 0.985` synchronized all phases).
         float2 driftPos = cellIdx - flowVec * u.time * 6.0;
-        float emberSeed = hash21(floor(driftPos));
+        float2 emberCell = floor(driftPos);
+        float emberSeed = hash21(emberCell);
         float emberDensity = 0.006 + clamp(u.particleRatio, 0.0, 1.0) * 0.016;
         float isEmber = step(1.0 - emberDensity, emberSeed);
-        float lifecycle = pow(0.5 + 0.5 * sin(u.time * 1.5 + cellSeed * 62.8318), 2.2);
-        float ember = isEmber * lifecycle * (0.45 + 0.55 * mist);
+        float emberPhase = hash21(emberCell + float2(31.7, 79.3));
+        float emberSpeed = 1.05 + 0.95 * hash21(emberCell + float2(53.1, 17.9));
+        float lifecycle = pow(0.5 + 0.5 * sin(u.time * emberSpeed + emberPhase * 6.2831853), 2.4);
+        float ember = isEmber * lifecycle * (0.35 + 0.65 * mist);
 
         float edgeWeight = 0.0;
         if (u.edgeDirection == 0u) {
@@ -215,7 +237,7 @@ fragment float4 fragment_ambient(
         float totalEnergy = clamp((mistIntensity * 0.78 + ember * 0.95 + edgeAmount * 0.25) * intensityScale, 0.0, 1.0);
         float softEnvelope = pow(totalEnergy, 1.65);
 
-        float3 mistColor = mix(u.baseColor.rgb * 1.1, u.accentColor.rgb, clamp(0.28 + mist * 0.55 + wisp * 0.35, 0.0, 1.0));
+        float3 mistColor = mix(u.baseColor.rgb * 1.1, u.accentColor.rgb, clamp(0.28 + mist * 0.55 + wisp * 0.35 + macroEnergy * 0.22, 0.0, 1.0));
         float3 emberTint = mix(u.accentColor.rgb, float3(1.0), 0.25);
 
         if (u.isLightTheme != 0u) {

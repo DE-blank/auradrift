@@ -3,6 +3,7 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+import AudioReactivity
 import ClipAnalysis
 import DisplayTopology
 import MetalRenderer
@@ -29,6 +30,10 @@ final class WallpaperViewModel: ObservableObject {
     var resolvedAmbientModeLabel: String {
         AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile) == .mirrorWarp ? "Mirror-Warp" : "Nebula"
     }
+
+    var isNebulaModeActive: Bool {
+        AmbientMode.resolve(preferred: ambientMode, profile: ambientProfile) == .nebula
+    }
     @Published var displayDecisions: [DisplayID: PowerGuardDecision] = [:]
     @Published var targetCols: Double
     @Published var outlineStrength: Double
@@ -36,6 +41,13 @@ final class WallpaperViewModel: ObservableObject {
     @Published var ambientMode: AmbientMode
     @Published var renderTheme: RenderTheme
     @Published var crossfadeEnabled: Bool
+    @Published var audioReactivityEnabled: Bool
+    @Published var audioFPSBoostMode: AudioFPSBoostMode
+    @Published var audioTapStatus: SystemAudioTap.Status
+    @Published var isAudioPlaying: Bool = false
+    @Published var effectiveFPSConfig: AudioFPSPolicy.EffectiveFPS
+    @Published var maxPopoverHeight: CGFloat = 720
+    @Published var scrollContentHeight: CGFloat = 520
     @Published var hueShiftDegrees: Double
     @Published var customBaseColor: ClipAnalysis.RGBColor?
     @Published var customAccentColor: ClipAnalysis.RGBColor?
@@ -60,6 +72,8 @@ final class WallpaperViewModel: ObservableObject {
     var onAmbientModeChanged: ((AmbientMode) -> Void)?
     var onRenderThemeChanged: ((RenderTheme) -> Void)?
     var onCrossfadeChanged: ((Bool) -> Void)?
+    var onAudioReactivityChanged: ((Bool) -> Void)?
+    var onAudioFPSBoostModeChanged: ((AudioFPSBoostMode) -> Void)?
     var onColorAdjustmentChanged: ((ColorAdjustment) -> Void)?
     var onLockScreenModeChanged: ((LockScreenMode) -> Void)?
     var onInstallScreenSaver: (() -> Void)?
@@ -81,6 +95,10 @@ final class WallpaperViewModel: ObservableObject {
         crossfadeEnabled: Bool = false,
         colorAdjustment: ColorAdjustment = .identity,
         lockScreenMode: LockScreenMode = .off,
+        audioReactivityEnabled: Bool = false,
+        audioFPSBoostMode: AudioFPSBoostMode = .autoAC,
+        audioTapStatus: SystemAudioTap.Status = .inactive,
+        effectiveFPSConfig: AudioFPSPolicy.EffectiveFPS = AudioFPSPolicy.EffectiveFPS(acFPS: 20, batteryFPS: 12, isBoostedOnAC: false, isBoostedOnBattery: false),
         screenSaverStatus: ScreenSaverInstaller.InstallStatus = .notInstalled,
         powerState: PowerState
     ) {
@@ -94,6 +112,10 @@ final class WallpaperViewModel: ObservableObject {
         self.ambientMode = ambientMode
         self.renderTheme = renderTheme
         self.crossfadeEnabled = crossfadeEnabled
+        self.audioReactivityEnabled = audioReactivityEnabled
+        self.audioFPSBoostMode = audioFPSBoostMode
+        self.audioTapStatus = audioTapStatus
+        self.effectiveFPSConfig = effectiveFPSConfig
         self.hueShiftDegrees = Double(colorAdjustment.hueShiftDegrees)
         self.customBaseColor = colorAdjustment.customBaseColor
         self.customAccentColor = colorAdjustment.customAccentColor
@@ -296,9 +318,26 @@ final class WallpaperViewModel: ObservableObject {
         }
         switch powerState.source {
         case .ac:
-            return "AC Power • 20 FPS"
+            let suffix = effectiveFPSConfig.isBoostedOnAC ? " (Audio)" : ""
+            return "AC Power • \(effectiveFPSConfig.acFPS) FPS\(suffix)"
         case .battery:
-            return "Battery • 12 FPS"
+            let suffix = effectiveFPSConfig.isBoostedOnBattery ? " (Audio)" : ""
+            return "Battery • \(effectiveFPSConfig.batteryFPS) FPS\(suffix)"
+        }
+    }
+
+    var audioStatusBadge: String {
+        guard audioReactivityEnabled else { return "Off" }
+        guard isNebulaModeActive else { return "Nebula only" }
+        switch audioTapStatus {
+        case .running:
+            return isAudioPlaying ? "Active" : "Listening"
+        case .permissionDenied:
+            return "Permission Needed"
+        case .unavailable:
+            return "Unavailable"
+        case .inactive:
+            return "Standby"
         }
     }
 
@@ -310,20 +349,68 @@ final class WallpaperViewModel: ObservableObject {
     }
 }
 
+private struct ScrollContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct MenuBarPopoverView: View {
     @ObservedObject var viewModel: WallpaperViewModel
     @ObservedObject var thumbnailCache: ClipThumbnailCache
 
+    private var maxScrollAreaHeight: CGFloat {
+        // Reserve vertical space for pinned header, footer, dividers, and outer padding
+        max(220, viewModel.maxPopoverHeight - 108)
+    }
+
+    private var needsScrolling: Bool {
+        viewModel.scrollContentHeight > maxScrollAreaHeight + 2
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             headerSection
-            clipSection
-            topologySection
-            slidersSection
-            lockScreenSection
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+
+            if needsScrolling {
+                Divider()
+            }
+
+            ScrollView(.vertical, showsIndicators: needsScrolling) {
+                VStack(alignment: .leading, spacing: 10) {
+                    clipSection
+                    topologySection
+                    slidersSection
+                    lockScreenSection
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, needsScrolling ? 10 : 2)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: ScrollContentHeightKey.self, value: proxy.size.height)
+                    }
+                )
+            }
+            .frame(height: min(max(viewModel.scrollContentHeight, 220), maxScrollAreaHeight))
+            .onPreferenceChange(ScrollContentHeightKey.self) { measured in
+                if abs(measured - viewModel.scrollContentHeight) > 1 {
+                    viewModel.scrollContentHeight = measured
+                }
+            }
+
+            if needsScrolling {
+                Divider()
+            }
+
             footerSection
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
         }
-        .padding(14)
         .frame(width: 342)
     }
 
@@ -718,6 +805,60 @@ struct MenuBarPopoverView: View {
                 .labelsHidden()
                 .onChange(of: viewModel.ambientMode) { _, newMode in
                     viewModel.onAmbientModeChanged?(newMode)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Toggle("Audio-Reactive Nebula", isOn: $viewModel.audioReactivityEnabled)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                        .onChange(of: viewModel.audioReactivityEnabled) { _, enabled in
+                            viewModel.onAudioReactivityChanged?(enabled)
+                        }
+                    Spacer()
+                    if viewModel.audioReactivityEnabled {
+                        Text(viewModel.audioStatusBadge)
+                            .font(.caption2)
+                            .foregroundStyle(viewModel.audioTapStatus == .permissionDenied ? .orange : .secondary)
+                    }
+                }
+
+                if viewModel.audioReactivityEnabled {
+                    HStack(spacing: 6) {
+                        Text("Audio FPS Boost")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("Audio FPS Boost", selection: $viewModel.audioFPSBoostMode) {
+                            Text("Auto AC").tag(AudioFPSBoostMode.autoAC)
+                            Text("Always").tag(AudioFPSBoostMode.alwaysOn)
+                            Text("Off").tag(AudioFPSBoostMode.off)
+                        }
+                        .pickerStyle(.segmented)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                        .frame(width: 175)
+                        .onChange(of: viewModel.audioFPSBoostMode) { _, newMode in
+                            viewModel.onAudioFPSBoostModeChanged?(newMode)
+                        }
+                    }
+
+                    if !viewModel.isNebulaModeActive {
+                        Text("Only active in Nebula mode.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if viewModel.audioTapStatus == .permissionDenied {
+                        Text("Allow System Audio Recording in macOS Privacy & Security.")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if case .unavailable(let reason) = viewModel.audioTapStatus {
+                        Text(reason)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 

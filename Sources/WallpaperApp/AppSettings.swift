@@ -1,5 +1,6 @@
 import Foundation
 
+import AudioReactivity
 import ClipAnalysis
 import MetalRenderer
 import PowerGuard
@@ -20,6 +21,8 @@ struct AppSettings: Codable, Equatable {
     var customAccentColorRGB: [Float]? = nil
     var lockScreenMode: String = LockScreenMode.off.rawValue
     var savedOriginalWallpaperPaths: [String: String] = [:]
+    var audioReactivityEnabled: Bool = false
+    var audioFPSBoostMode: String = AudioFPSBoostMode.autoAC.rawValue
 
     init(
         lastClipPath: String? = nil,
@@ -35,7 +38,9 @@ struct AppSettings: Codable, Equatable {
         customBaseColorRGB: [Float]? = nil,
         customAccentColorRGB: [Float]? = nil,
         lockScreenMode: String = LockScreenMode.off.rawValue,
-        savedOriginalWallpaperPaths: [String: String] = [:]
+        savedOriginalWallpaperPaths: [String: String] = [:],
+        audioReactivityEnabled: Bool = false,
+        audioFPSBoostMode: String = AudioFPSBoostMode.autoAC.rawValue
     ) {
         self.lastClipPath = lastClipPath
         self.libraryFolderPath = libraryFolderPath
@@ -51,6 +56,8 @@ struct AppSettings: Codable, Equatable {
         self.customAccentColorRGB = customAccentColorRGB
         self.lockScreenMode = lockScreenMode
         self.savedOriginalWallpaperPaths = savedOriginalWallpaperPaths
+        self.audioReactivityEnabled = audioReactivityEnabled
+        self.audioFPSBoostMode = audioFPSBoostMode
     }
 
     init(from decoder: Decoder) throws {
@@ -69,6 +76,8 @@ struct AppSettings: Codable, Equatable {
         self.customAccentColorRGB = try container.decodeIfPresent([Float].self, forKey: .customAccentColorRGB)
         self.lockScreenMode = try container.decodeIfPresent(String.self, forKey: .lockScreenMode) ?? LockScreenMode.off.rawValue
         self.savedOriginalWallpaperPaths = try container.decodeIfPresent([String: String].self, forKey: .savedOriginalWallpaperPaths) ?? [:]
+        self.audioReactivityEnabled = try container.decodeIfPresent(Bool.self, forKey: .audioReactivityEnabled) ?? false
+        self.audioFPSBoostMode = try container.decodeIfPresent(String.self, forKey: .audioFPSBoostMode) ?? AudioFPSBoostMode.autoAC.rawValue
     }
 
     var colorAdjustment: ColorAdjustment {

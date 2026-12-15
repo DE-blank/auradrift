@@ -3,6 +3,7 @@ import Foundation
 import Metal
 import simd
 
+import AudioReactivity
 import ClipAnalysis
 import DisplayTopology
 
@@ -24,6 +25,8 @@ public struct ASCIIFrameRenderParams {
     public var videoTexture: MTLTexture?
     public var crossfadeTexture: MTLTexture?
     public var crossfadeAlpha: Float
+    public var audioSignal: AudioCloudSignal
+    public var cloudPhase: Float?
 
     public init(
         role: ScreenRenderer.Role,
@@ -41,7 +44,9 @@ public struct ASCIIFrameRenderParams {
         time: Float = 0,
         videoTexture: MTLTexture? = nil,
         crossfadeTexture: MTLTexture? = nil,
-        crossfadeAlpha: Float = 0
+        crossfadeAlpha: Float = 0,
+        audioSignal: AudioCloudSignal = .zero,
+        cloudPhase: Float? = nil
     ) {
         self.role = role
         self.viewportPoints = viewportPoints
@@ -59,6 +64,8 @@ public struct ASCIIFrameRenderParams {
         self.videoTexture = videoTexture
         self.crossfadeTexture = crossfadeTexture
         self.crossfadeAlpha = crossfadeAlpha
+        self.audioSignal = audioSignal
+        self.cloudPhase = cloudPhase
     }
 }
 
@@ -130,7 +137,9 @@ public enum ASCIIFrameEncoder {
             crossfadeAlpha: params.crossfadeAlpha,
             ambientMode: resolvedMode,
             theme: resolvedTheme,
-            colorAdjustment: params.colorAdjustment
+            colorAdjustment: params.colorAdjustment,
+            audioSignal: params.audioSignal,
+            cloudPhase: params.cloudPhase
         )
 
         encoder.setRenderPipelineState(context.mainPipeline)
@@ -171,7 +180,9 @@ public enum ASCIIFrameEncoder {
             ambientMode: resolvedMode,
             hasVideo: params.videoTexture != nil,
             theme: resolvedTheme,
-            colorAdjustment: params.colorAdjustment
+            colorAdjustment: params.colorAdjustment,
+            cloudPhase: params.cloudPhase,
+            audioSignal: params.audioSignal
         )
 
         encoder.setRenderPipelineState(context.ambientPipeline)

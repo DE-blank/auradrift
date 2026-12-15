@@ -4,6 +4,7 @@ import Metal
 import QuartzCore
 import simd
 
+import AudioReactivity
 import ClipAnalysis
 import DisplayTopology
 import PowerGuard
@@ -91,6 +92,9 @@ public final class ScreenRenderer: NSObject {
             if inheritedDirection != oldValue { renderSingleFrame() }
         }
     }
+
+    /// Optional real-time audio cloud state provider (used only in Nebula mode).
+    public var audioStateProvider: (() -> (signal: AudioCloudSignal, cloudPhase: Float?))?
 
     public var targetFPS: Int {
         didSet {
@@ -235,6 +239,8 @@ public final class ScreenRenderer: NSObject {
             cfAlpha = 0
         }
 
+        let now = Float(CACurrentMediaTime() - startTime)
+        let audioState = audioStateProvider?()
         let params = ASCIIFrameRenderParams(
             role: role,
             viewportPoints: viewportPoints,
@@ -248,10 +254,12 @@ public final class ScreenRenderer: NSObject {
             colorAdjustment: colorAdjustment,
             ambientProfile: ambientProfile,
             inheritedDirection: inheritedDirection,
-            time: Float(CACurrentMediaTime() - startTime),
+            time: now,
             videoTexture: videoTex,
             crossfadeTexture: cfTex,
-            crossfadeAlpha: cfAlpha
+            crossfadeAlpha: cfAlpha,
+            audioSignal: audioState?.signal ?? .zero,
+            cloudPhase: audioState?.cloudPhase
         )
 
         guard let commandBuffer = context.commandQueue.makeCommandBuffer(),

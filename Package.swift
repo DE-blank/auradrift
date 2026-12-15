@@ -52,8 +52,25 @@ let package = Package(
             ]
         ),
         .target(
+            name: "AudioReactivity",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ],
+            linkerSettings: [
+                .linkedFramework("Accelerate"),
+                .linkedFramework("CoreAudio")
+            ]
+        ),
+        .testTarget(
+            name: "AudioReactivityTests",
+            dependencies: ["AudioReactivity"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .target(
             name: "MetalRenderer",
-            dependencies: ["DisplayTopology", "ClipAnalysis", "PowerGuard"],
+            dependencies: ["DisplayTopology", "ClipAnalysis", "PowerGuard", "AudioReactivity"],
             resources: [
                 .copy("Resources/ASCIIShader.metal"),
                 .copy("Resources/AmbientShader.metal")
@@ -81,7 +98,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "WallpaperApp",
-            dependencies: ["MetalRenderer", "DisplayTopology", "ClipAnalysis", "PowerGuard", "LockScreenSupport"],
+            dependencies: ["MetalRenderer", "DisplayTopology", "ClipAnalysis", "PowerGuard", "LockScreenSupport", "AudioReactivity"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

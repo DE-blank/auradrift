@@ -23,6 +23,10 @@ struct ASCIIUniforms {
     uint32_t isLightTheme;
     float hueShiftRadians;
     float colorizeStrength;
+    float4 audioCloud; // x = kickDrive, y = macroEnergy, z = subPulse, w = active
+    float cloudPhase;
+    float _padAudio0;
+    float2 _padAudio1;
 };
 
 struct VertexOut {
@@ -102,9 +106,9 @@ static inline float3 sampleBlendedVideo(
 }
 
 static inline float hash21(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 static inline float valueNoise(float2 p) {
@@ -228,24 +232,32 @@ static inline void computeAmbientCell(
     float2 worldP = float2(cellIdx.x, cellIdx.y * 2.0) / 130.0;
 
     float2 flowVec = u.ambientFlow * 0.65;
-    float2 p = worldP - flowVec * u.time * 0.35;
+    float macroEnergy = (u.ambientMode == 0u) ? u.audioCloud.y : 0.0;
+
+    float cloudTime = u.cloudPhase;
+    float2 p = worldP - flowVec * cloudTime * 0.35;
     float2 warp = float2(
-        fbm(p + float2(0.0, u.time * 0.06)),
-        fbm(p + float2(5.2, 1.3) - u.time * 0.05)
+        fbm(p + float2(0.0, cloudTime * 0.06)),
+        fbm(p + float2(5.2, 1.3) - cloudTime * 0.05)
     );
     float mistRaw = fbm(p + warp * 1.45);
     float mist = smoothstep(0.18, 0.85, mistRaw);
-    float wispRaw = fbm(p * 1.85 + warp * 1.75 - float2(u.time * 0.04, 0.0));
+    float wispRaw = fbm(p * 1.85 + warp * 1.75 - float2(cloudTime * 0.04, 0.0));
     float wisp = smoothstep(0.30, 0.85, wispRaw);
-    float mistIntensity = clamp(mist * 0.62 + wisp * 0.45, 0.0, 1.0);
+    float cloudGain = 1.0 + macroEnergy * 0.22;
+    float mistIntensity = clamp((mist * 0.62 + wisp * 0.45) * cloudGain, 0.0, 1.0);
 
+    // Stars / embers: independent random phase & speed per star for organic twinkling
     float cellSeed = hash21(cellIdx);
     float2 driftPos = cellIdx - flowVec * u.time * 6.0;
-    float emberSeed = hash21(floor(driftPos));
+    float2 emberCell = floor(driftPos);
+    float emberSeed = hash21(emberCell);
     float emberDensity = 0.006 + clamp(u.ambientParticleRatio, 0.0, 1.0) * 0.016;
     float isEmber = step(1.0 - emberDensity, emberSeed);
-    float lifecycle = pow(0.5 + 0.5 * sin(u.time * 1.5 + cellSeed * 62.8318), 2.2);
-    float ember = isEmber * lifecycle * (0.45 + 0.55 * mist) * emberMask;
+    float emberPhase = hash21(emberCell + float2(31.7, 79.3));
+    float emberSpeed = 1.05 + 0.95 * hash21(emberCell + float2(53.1, 17.9));
+    float lifecycle = pow(0.5 + 0.5 * sin(u.time * emberSpeed + emberPhase * 6.2831853), 2.4);
+    float ember = isEmber * lifecycle * (0.35 + 0.65 * mist) * emberMask;
 
     float intensityScale = clamp(u.ambientIntensity, 0.0, 2.0);
     if (intensityScale <= 0.001) {
@@ -259,7 +271,7 @@ static inline void computeAmbientCell(
     float totalEnergy = clamp((mistIntensity * 0.78 + ember * 0.95) * intensityScale, 0.0, 1.0);
     float softEnvelope = pow(totalEnergy, 1.65);
 
-    float3 mistColor = mix(u.ambientBaseColor.rgb * 1.1, u.ambientAccentColor.rgb, clamp(0.28 + mist * 0.55 + wisp * 0.35, 0.0, 1.0));
+    float3 mistColor = mix(u.ambientBaseColor.rgb * 1.1, u.ambientAccentColor.rgb, clamp(0.28 + mist * 0.55 + wisp * 0.35 + macroEnergy * 0.22, 0.0, 1.0));
     float3 emberTint = mix(u.ambientAccentColor.rgb, float3(1.0), 0.25);
 
     if (u.isLightTheme != 0u) {
